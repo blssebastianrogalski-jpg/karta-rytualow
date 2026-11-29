@@ -434,14 +434,12 @@
     const pkg = packages()[0];
     const pkgTile = pkg && !pkg.done ? `<button class="panel panel--gold" data-go="pakiet" style="text-align:left;color:inherit;cursor:pointer;gap:4px"><span class="eyebrow eyebrow--gold">Twój pakiet${pkg.service && !pkg.fromShop ? ' · ' + esc(cleanService(pkg.service)) : ''}</span><span class="strong" style="font-size:17px">${pkgHead(pkg)} →</span></button>` : '';
     const upcoming = card.upcoming || [];
-    const viaBooksy = upcoming.filter((u) => !u.own).length;
     const next = upcoming.length ? `<section class="panel" style="gap:6px" aria-label="Najbliższa wizyta">
         <span class="eyebrow eyebrow--gold">${upcoming.length > 1 ? 'Twoje najbliższe wizyty' : 'Twoja najbliższa wizyta'}</span>
         ${upcoming.map((u, i) => `<div style="display:flex;flex-direction:column;gap:2px${i ? ';padding-top:8px;border-top:1px solid var(--line-soft)' : ''}"><span class="strong" style="font-size:${i ? 15 : 17}px">${esc(visitWhen(u))}</span>${u.service ? '<span class="small" style="color:var(--text-2)">' + esc(cleanService(u.service)) + '</span>' : ''}
           ${u.own ? (u.moving
             ? '<span class="small gold">Prośba o przełożenie wysłana. Ten termin zostaje, dopóki nie potwierdzę nowego.</span>'
             : `<div class="btn-row" style="margin-top:6px"><button class="btn btn--line btn--sm" data-visit-move="${u.id}">Przełóż</button><button class="btn btn--ghost btn--sm" data-visit-cancel="${u.id}">Odwołaj</button></div>`) : ''}</div>`).join('')}
-        ${viaBooksy ? `<span class="small" style="color:var(--text-2);margin-top:6px">${viaBooksy < upcoming.length ? 'Chcesz zmienić lub odwołać wizytę umówioną poza aplikacją?' : 'Chcesz zmienić lub odwołać wizytę?'} Zadzwoń lub napisz: <a href="tel:${esc(CFG.PHONE.replace(/\s/g, ''))}">${esc(CFG.PHONE)}</a></span>` : ''}
       </section>` : '';
     const reqBox = requestsBox();
     const lastVisit = visits.find((v) => ['stamp', 'package_buy', 'package_visit', 'birthday'].includes(v.kind));
@@ -482,7 +480,8 @@
       ${pkgTile}
       ${next}
       ${reqBox}
-      <button class="btn btn--gold btn--two" id="reqBtn"><span>Umów wizytę w aplikacji</span><small>Wybierz dzień i rytuał, a ja potwierdzę termin.</small></button>
+      ${CFG.WOLNE_OKIENKO_URL ? `<a class="btn btn--gold btn--two" id="woBtn" href="${esc(CFG.WOLNE_OKIENKO_URL)}" target="_blank" rel="noopener"><span>Umów wizytę online</span><small>Zobacz wolne godziny i zarezerwuj od razu.</small></a>` : ''}
+      <button class="btn ${CFG.WOLNE_OKIENKO_URL ? 'btn--line' : 'btn--gold'} btn--two" id="reqBtn"><span>Zapytaj o termin</span><small>Wybierz dzień i rytuał, a ja potwierdzę termin.</small></button>
       ${review}
       ${wallet}
       ${tiles}
@@ -978,7 +977,7 @@
         <div class="row"><span class="small" style="font-size:14px">Status</span><span class="strong gold">${esc(status)}</span></div>
       </section>
       ${body}
-      <button class="btn btn--line" id="bdayBook">${has ? 'Umów wizytę na ' + esc(date) : 'Umów wizytę w aplikacji'}</button>
+      <button class="btn btn--line" id="bdayBook">${has ? 'Umów wizytę na ' + esc(date) : 'Zapytaj o termin'}</button>
       <p class="small">Rabat urodzinowy nie łączy się z innymi promocjami ani z pakietami.</p>`;
     // umawianie przez aplikację: formularz od razu z dniem urodzin (jeśli mieści się w 60 dniach)
     $('#bdayBook').addEventListener('click', () => {
