@@ -7,6 +7,8 @@ window.APP_CONFIG = {
 
   STUDIO_NAME: 'Twoje Ciało Twój Dobrostan',
   BOOKSY_URL: 'https://twojecialotwojdobrostan69.booksy.com/k',
+  // Rezerwacje online (Wolne Okienko). Puste = kafelek ukryty.
+  WOLNE_OKIENKO_URL: 'https://wolneokienko.com.pl/r/twoje-cialo',
   PHONE: '500 694 094',
   ADDRESS: 'ul. Zawierciańska 4/12, 32-310 Klucze',
   INSTAGRAM_URL: 'https://www.instagram.com/jrtwojecialo',
