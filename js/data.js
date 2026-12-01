@@ -288,7 +288,7 @@
         ref_count: all.filter((x) => x.referred_by === c.id).length, ref_rewarded: all.filter((x) => x.referred_by === c.id && x.ref_rewarded_at).length });
       out.upcoming = (load().plan || []).filter((p) => p.card_id === c.id && p.status === 'planned' && p.day >= Rules.dayPL(0))
         .sort((x, y) => (x.day + (x.start_at || '~')).localeCompare(y.day + (y.start_at || '~'))).slice(0, 3)
-        .map((p) => ({ id: p.id, day: p.day, start_at: p.start_at || null, service: p.service, own: !p.booking_id,
+        .map((p) => ({ id: p.id, day: p.day, start_at: p.start_at || null, service: p.service, own: !p.booking_id, booksy: !!p.booking_id,
           moving: (load().requests || []).some((r) => r.move_of === p.id && ['new', 'suggested'].includes(r.status)) }));
       return out;
     }
@@ -627,7 +627,7 @@
         if (prev) { prev.status = 'cancelled'; prev.handled_at = new Date().toISOString(); attempt = 2; }
         const moveOf = f.moveOf || (prev && prev.move_of) || null;
         if (moveOf) {
-          if (!(db.plan || []).some((p) => p.id === moveOf && p.card_id === c.id && p.status === 'planned' && !p.booking_id)) throw new Error('Tej wizyty nie można już przełożyć w aplikacji. Zadzwoń do studia.');
+          if (!(db.plan || []).some((p) => p.id === moveOf && p.card_id === c.id && p.status === 'planned')) throw new Error('Tej wizyty nie można już przełożyć w aplikacji. Zadzwoń do studia.');
           db.requests.filter((x) => x.move_of === moveOf && ['new', 'suggested'].includes(x.status)).forEach((x) => { x.status = 'cancelled'; x.handled_at = new Date().toISOString(); });
         }
         if (db.requests.filter((r) => r.card_id === c.id && ['new', 'suggested'].includes(r.status)).length >= 3) throw new Error('Masz już 3 prośby czekające na odpowiedź. Odezwę się wkrótce.');
@@ -670,7 +670,6 @@
         const db = load(); const c = db.cards.find((x) => x.token === token);
         const p = c && (db.plan || []).find((x) => x.id === planId && x.card_id === c.id && x.status === 'planned');
         if (!p) throw new Error('Tej wizyty już nie ma w planie. Odśwież kartę.');
-        if (p.booking_id) throw new Error('Tę wizytę zmienisz w Booksy.');
         const now = new Date().toISOString();
         (db.requests || []).forEach((r) => {
           if (r.plan_id === p.id && r.status === 'confirmed') Object.assign(r, { status: 'cancelled', reply: 'Odwołana przez klientkę w aplikacji', handled_at: now });
@@ -898,6 +897,13 @@
         if (!time) throw new Error('Podaj godzinę wizyty.');
         const start = new Date(day + 'T' + time + ':00').toISOString();
         db.plan = db.plan || [];
+        // przełożenie wizyty z Booksy / Wolnego Okienka: ta sama rezerwacja dostaje nowy termin (jak odwolaj-przeloz-booksy.sql)
+        const bk = r.move_of && db.plan.find((x) => x.id === r.move_of && x.status === 'planned' && x.booking_id);
+        if (bk) {
+          Object.assign(bk, { day, start_at: start, service: service || r.service || bk.service });
+          Object.assign(r, { status: 'confirmed', confirmed_at: start, plan_id: bk.id, service: bk.service, reply: null, suggestions: null, handled_at: new Date().toISOString() });
+          save(db); return r;
+        }
         const same = db.plan.filter((x) => x.card_id === r.card_id && x.day === day && x.status === 'planned' && !x.booking_id);
         let p = same.find((x) => x.id === r.move_of) || same[0];
         if (p) { p.start_at = start; p.service = service || r.service || p.service; }

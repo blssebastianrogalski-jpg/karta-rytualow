@@ -8,7 +8,7 @@
   let requests = [];       // prośby o termin (dla klientek bez Booksy)
   let reqDay = null;       // dzień podpowiedziany w formularzu (np. dzień urodzin)
   let retryOf = null;      // „inny dzień” po propozycji wolnych godzin
-  let moveOf = null;       // przełożenie wizyty umówionej przez aplikację (id z planu dnia)
+  let moveOf = null;       // przełożenie umówionej wizyty (id z planu dnia; także wizyty z Booksy i Wolnego Okienka)
   let gaps = [];           // wolne terminy po odwołaniu albo z grafiku (kto pierwszy, ten lepszy)
   let gapPick = null;      // wybrana godzina z wolnego terminu: { id, at, max }
   let screen = 'card';
@@ -438,9 +438,9 @@
     const next = upcoming.length ? `<section class="panel" style="gap:6px" aria-label="Najbliższa wizyta">
         <span class="eyebrow eyebrow--gold">${upcoming.length > 1 ? 'Twoje najbliższe wizyty' : 'Twoja najbliższa wizyta'}</span>
         ${upcoming.map((u, i) => `<div style="display:flex;flex-direction:column;gap:2px${i ? ';padding-top:8px;border-top:1px solid var(--line-soft)' : ''}"><span class="strong" style="font-size:${i ? 15 : 17}px">${esc(visitWhen(u))}</span>${u.service ? '<span class="small" style="color:var(--text-2)">' + esc(cleanService(u.service)) + '</span>' : ''}
-          ${u.own ? (u.moving
+          ${u.moving
             ? '<span class="small gold">Prośba o przełożenie wysłana. Ten termin zostaje, dopóki nie potwierdzę nowego.</span>'
-            : `<div class="btn-row" style="margin-top:6px"><button class="btn btn--line btn--sm" data-visit-move="${u.id}">Przełóż</button><button class="btn btn--ghost btn--sm" data-visit-cancel="${u.id}">Odwołaj</button></div>`) : ''}</div>`).join('')}
+            : `<div class="btn-row" style="margin-top:6px"><button class="btn btn--line btn--sm" data-visit-move="${u.id}">Przełóż</button><button class="btn btn--ghost btn--sm" data-visit-cancel="${u.id}">Odwołaj</button></div>`}</div>`).join('')}
       </section>` : '';
     const reqBox = requestsBox();
     const lastVisit = visits.find((v) => ['stamp', 'package_buy', 'package_visit', 'birthday'].includes(v.kind));
@@ -635,7 +635,19 @@
   // odwołanie wizyty umówionej przez aplikację: znika z planu studia, studio dostaje powiadomienie
   async function cancelVisit(id) {
     const u = (card.upcoming || []).find((x) => x.id === id);
-    if (!u || !(await UI.ask('Odwołać wizytę: ' + visitWhen(u) + (u.service ? ', ' + cleanService(u.service) : '') + '?', 'Odwołaj wizytę'))) return;
+    if (!u) return;
+    const what = visitWhen(u).replace(/^./, (ch) => ch.toLowerCase()) + (u.service ? ', ' + cleanService(u.service) : '');
+    // Regulamin wizyt pkt 5: odwołanie później niż 24 h przed wizytą liczy się jako wizyta nieodbyta
+    const at = u.start_at ? new Date(u.start_at) : new Date(u.day + 'T09:00:00');
+    const late = at - Date.now() < 24 * 36e5;
+    const msg = late
+      ? 'Odwołać wizytę: ' + what + '?\n\nDo wizyty zostało mniej niż 24 godziny. Zgodnie z Regulaminem wizyt takie odwołanie liczy się jako wizyta nieodbyta, a przy kolejnych takich sytuacjach rezerwacja może wymagać zadatku. Jeśli możesz, przełóż wizytę na inny termin.'
+      : 'Odwołać wizytę: ' + what + '?';
+    if (late) {
+      const choice = await askLate(msg);
+      if (choice === 'move') { retryOf = null; moveOf = u.id; reqDay = null; go('req'); return; }
+      if (choice !== 'cancel') return;
+    } else if (!(await UI.ask(msg, 'Odwołaj wizytę'))) return;
     try {
       await Api.visitCancel(CardStore.get(), id);
       card.upcoming = (card.upcoming || []).filter((x) => x.id !== id);
@@ -643,6 +655,24 @@
     } catch (e) { toast(e.message, 'error'); }
     await loadRequests();
     render();
+  }
+
+  // późne odwołanie: trzy wybory (przełóż, odwołaj mimo to, zostaw)
+  function askLate(text) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'ask';
+      wrap.setAttribute('role', 'alertdialog');
+      wrap.setAttribute('aria-modal', 'true');
+      wrap.innerHTML = '<div class="ask__box"><p style="white-space:pre-line">' + esc(text) + '</p><div style="display:flex;flex-direction:column;gap:8px">'
+        + '<button class="btn btn--gold" data-a="move">Przełóż na inny termin</button>'
+        + '<button class="btn btn--line" data-a="cancel">Odwołaj mimo to</button>'
+        + '<button class="btn btn--ghost" data-a="keep">Zostaw wizytę</button></div></div>';
+      document.body.appendChild(wrap);
+      const done = (v) => { wrap.remove(); resolve(v); };
+      wrap.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) done(b.dataset.a); else if (e.target === wrap) done('keep'); });
+      wrap.querySelector('[data-a="move"]').focus();
+    });
   }
 
   async function cancelRequest(id) {
