@@ -34,6 +34,8 @@ window.APP_CONFIG = {
   SERVICES: [
     'Kobido UP®',
     'Master Kobido UP®',
+    'SEIKAO®',
+    'Ukojenie Dla Żuchwy i Twarzy',
     'Head SPA Premium',
     'Access Bars®',
     'Refleksologia Stóp Premium',
@@ -42,7 +44,13 @@ window.APP_CONFIG = {
     'Masaż aromaterapeutyczny 60 min',
     'Masaż aromaterapeutyczny 90 min',
     'Masaż gorącą świecą',
-    'Masaż głowy, karku i obręczy barkowej',
-    'Ukojenie Dla Żuchwy i Twarzy'
+    'Masaż głowy, karku i obręczy barkowej'
+  ],
+  // Sekcje list rytuałów w panelu (jak w Wolnym Okienku). Rytuał spoza sekcji trafia do „Pozostałe”.
+  SERVICE_GROUPS: [
+    { title: 'Twarz i naturalny lifting', items: ['Kobido UP®', 'Master Kobido UP®', 'SEIKAO®', 'Ukojenie Dla Żuchwy i Twarzy'] },
+    { title: 'Rytuały holistyczne', items: ['Head SPA Premium', 'Access Bars®', 'Refleksologia Stóp Premium'] },
+    { title: 'Ciało i relaks', items: ['Masaż relaksacyjny 60 min', 'Masaż relaksacyjny 90 min', 'Masaż aromaterapeutyczny 60 min',
+      'Masaż aromaterapeutyczny 90 min', 'Masaż gorącą świecą', 'Masaż głowy, karku i obręczy barkowej'] }
   ]
 };
