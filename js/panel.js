@@ -868,9 +868,20 @@
     return 'sms:' + r.phone.replace(/[^\d+]/g, '') + '?&body=' + encodeURIComponent(text);
   }
 
+  // lista rytuałów podzielona na sekcje (CFG.SERVICE_GROUPS), jak w Wolnym Okienku
+  function serviceOptions(sel) {
+    const opt = (x) => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`;
+    const groups = (CFG.SERVICE_GROUPS || []).map((g) => ({ title: g.title, items: g.items.filter((x) => CFG.SERVICES.includes(x)) }));
+    const used = new Set(groups.flatMap((g) => g.items));
+    const rest = CFG.SERVICES.filter((x) => !used.has(x));
+    if (!groups.length) return rest.map(opt).join('');
+    if (rest.length) groups.push({ title: 'Pozostałe', items: rest });
+    return groups.filter((g) => g.items.length).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map(opt).join('')}</optgroup>`).join('');
+  }
+
   // potwierdzenie: dzień i godzina trafiają do planu dnia, klientka dostaje powiadomienie
   function openConfirm(r) {
-    const services = CFG.SERVICES.map((x) => `<option${x === r.service ? ' selected' : ''}>${esc(x)}</option>`).join('');
+    const services = serviceOptions(r.service);
     openSheet(`${bar('Potwierdź termin')}
       <p class="lead" style="margin-top:-8px">${esc(r.name)} prosi o: ${esc(dateLabel(r.pref_day))}, ${esc(r.pref_time ? 'ok. ' + r.pref_time : PART[r.pref_part])}.</p>
       <form class="panel" id="okForm">
@@ -1284,7 +1295,7 @@
   }
 
   // ---------- godzina wizyty w planie ----------
-  const svcOptions = (sel) => CFG.SERVICES.map((x) => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  const svcOptions = (sel) => serviceOptions(sel);
   // ostrzeżenie o kolizji z planem / godzinami pracy (nie blokuje zapisu); self = imię tej klientki (jej stara godzina to nie kolizja)
   function timeWarn(dayOf, timeSel, svcSel, warnSel, self, more, card) {
     const run = async () => {
@@ -1509,7 +1520,7 @@
     const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
     const autoMode = auto ? (auto.type === 'buy' ? 'package_buy' : 'package_visit') : 'stamp';
     const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
-    const services = CFG.SERVICES.map((s) => `<option${s === lastService ? ' selected' : ''}>${esc(s)}</option>`).join('');
+    const services = serviceOptions(lastService);
     openSheet(`
       ${bar(c.name)}
       <div id="cardTags" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:-8px">
