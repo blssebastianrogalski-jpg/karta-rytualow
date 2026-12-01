@@ -5,6 +5,10 @@
 --    i zadatek z historia-odwolan.sql działają jak dotąd), push do studia,
 --  • Przełóż: prośba o nowy termin jak dla wizyt z aplikacji; po potwierdzeniu w panelu ta sama rezerwacja
 --    dostaje nowy termin (zmiana idzie przez Wolne Okienko do Booksy), stary termin zostaje do potwierdzenia.
+--  • przełożenie przez klientkę liczy się w historii odwołań jak odwołanie (Sebastian, 2026-12-01):
+--    prośba później niż 24 h przed wizytą = wizyta nieodbyta, wcześniej = zwykłe odwołanie (zasada 2 pod rząd).
+--    Zapis powstaje przy potwierdzeniu w panelu; odrzucona lub anulowana prośba nic nie zapisuje.
+--    Przesunięcie wizyty przez studio w panelu (plan_move) się nie liczy.
 -- Karta dostaje pole booksy przy wizycie (own zostaje bez zmian, starsza wersja karty nic nie zmienia).
 -- Wymaga wcześniejszych wizyty-sms-odwolanie.sql, historia-odwolan.sql, pelny-most-2.sql.
 -- Uruchom w Supabase → SQL Editor (można ponownie). Nie kasuje danych.
@@ -148,6 +152,20 @@ begin
   svc := coalesce(nullif(trim(coalesce(p_service, '')), ''), r.service);
   old_id := r.move_of;
   select * into op from public.day_plan where id = old_id and status = 'planned' for update;
+  -- przełożenie przez klientkę liczy się w historii jak odwołanie (Regulamin wizyt pkt 5):
+  -- później niż 24 h przed wizytą = wizyta nieodbyta; liczy się godzina prośby o przełożenie
+  if found then
+    begin
+      insert into public.visit_incidents (card_id, phone9, name, kind, visit_at, reported_at, source, plan_id, service, note)
+      select c.id, public.risk_phone9(c.phone), c.name,
+             case when r.created_at > coalesce(op.start_at, (op.day + time '09:00') at time zone 'Europe/Warsaw') - interval '24 hours'
+                  then 'late' else 'cancel' end,
+             coalesce(op.start_at, (op.day + time '09:00') at time zone 'Europe/Warsaw'), r.created_at, 'app', op.id, op.service,
+             'Przełożona w aplikacji na ' || to_char(st at time zone 'Europe/Warsaw', 'DD.MM HH24:MI')
+        from public.cards c where c.id = r.card_id;
+    exception when others then null;  -- historia nigdy nie blokuje potwierdzenia
+    end;
+  end if;
   if found and op.booking_id is not null then
     -- jak plan_move z pelny-most-2.sql: ta sama rezerwacja dostaje nowy termin, zmiana idzie przez Wolne Okienko do Booksy
     select * into bb from public.booksy_bookings where id = op.booking_id for update;
