@@ -962,6 +962,15 @@
       setSmsConsent: (id, ok) => run(() => { guard(); mutate(id, (c) => { c.sms_ok = !!ok; }); return !!ok; }),
       reviewDone: (id) => run(() => { guard(); const c = load().cards.find((x) => x.id === id); return !!(c && c.review_done); }),
       setReviewDone: (id, ok) => run(() => { guard(); mutate(id, (c) => { c.review_done = !!ok; }); return !!ok; }),
+      reviewHistory: (id) => run(() => {
+        guard();
+        const c = load().cards.find((x) => x.id === id);
+        const v = ((c && c.visits) || []).find((x) => x.service && !['referral', 'gap', 'review'].includes(x.kind));
+        const svc = v ? v.service : null;
+        return { requests: v ? [{ step: 1, visit_day: v.created_at.slice(0, 10), sent_at: v.created_at, push: true, sms: true, service: svc }] : [],
+          clicked_at: c && c.review_clicked ? new Date().toISOString() : null, clicked_service: c && c.review_clicked ? svc : null,
+          done_at: c && c.review_done ? new Date().toISOString() : null, stamp_at: null, done_service: c && c.review_done ? svc : null };
+      }),
       // sprzedaż vouchera (pokaz: bez sklepu i bez drukarki)
       vouchersList: () => run(() => { guard(); return DEMO_VOUCHERS.map((v) => ({ ...v, stamps: stampsFor(v.name) })); }),
       sellVoucher: (p) => run(() => {
@@ -1270,6 +1279,7 @@
       setSmsConsent: (id, ok) => rpc('sms_consent_set', { p_id: id, p_ok: !!ok }),
       reviewDone: (id) => rpc('review_get', { p_id: id }),
       setReviewDone: (id, ok) => rpc('review_set', { p_id: id, p_done: !!ok }),
+      reviewHistory: (id) => rpc('review_history', { p_id: id }),
       // sprzedaż vouchera: przez funkcję sprzedaz-vouchera (sekret sklepu zostaje na serwerze)
       vouchersList: () => sale({ action: 'list' }).then((d) => d.vouchers),
       sellVoucher: (p) => sale({ action: 'sell', ...p }),
