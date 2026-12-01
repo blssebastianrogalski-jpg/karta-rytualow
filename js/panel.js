@@ -9,6 +9,8 @@
   let searchTimer;
   let current = null;      // otwarta karta
   let currentPlan = null;  // pozycja planu dnia, z której otwarto kartę
+  let currentPlanSvc = '';  // nazwa usługi z tej pozycji planu (z Booksy rozpoznaje pakiet)
+  let pkgPlanned = null;    // umówione wizyty otwartej karty (do pakietu)
   let currentDep = null;   // wpłacony zadatek do tej wizyty z planu (zadatek-wplacony.sql)
   let lastService = '';
   let tab = 'home';        // 'home' = klientki i plan dnia, 'sale' = sprzedaż vouchera, 'promo' = promocje
@@ -1480,12 +1482,14 @@
   // ---------- karta klientki ----------
   async function openCard(id, planId) {
     currentPlan = planId || null;
+    currentPlanSvc = '';
+    pkgPlanned = null;
     currentDep = null;
     if (currentPlan) {
       try {
         const plan = await Api.planList();
         const p = plan.find((x) => String(x.id) === String(currentPlan));
-        if (p && p.service) lastService = p.service;
+        if (p && p.service) { lastService = p.service; currentPlanSvc = p.service; }
         if (p && p.status !== 'planned') currentPlan = null;
         if (p && Api.depositsPlan) currentDep = ((await Api.depositsPlan(Rules.dayPL(0), Rules.dayPL(0)).catch(() => [])) || []).find((d) => String(d.plan_id) === String(p.id)) || null;
       } catch (e) { /* bez planu */ }
@@ -1501,6 +1505,10 @@
     const info = UI.nextVisitInfo(c.stamps);
     const full = c.stamps >= 10;
     const bdayAvail = c.bday_today && c.birthday_used_year !== y;
+    // wizyta z planu z Booksy o nazwie pakietowej: od razu podświetlam właściwy przycisk
+    const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
+    const autoMode = auto ? (auto.type === 'buy' ? 'package_buy' : 'package_visit') : 'stamp';
+    const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
     const services = CFG.SERVICES.map((s) => `<option${s === lastService ? ' selected' : ''}>${esc(s)}</option>`).join('');
     openSheet(`
       ${bar(c.name)}
@@ -1520,9 +1528,10 @@
         ${full ? '<button class="btn btn--paper" id="newCardBtn">Rozpocznij nową kartę</button>' : `
           <div class="field"><label for="svc">Rytuał</label><select class="input" id="svc"><option value="">— wybierz (opcjonalnie) —</option>${services}</select></div>
           <span class="label small">Rodzaj wizyty</span>
-          <button class="btn btn--gold" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
-          <button class="btn btn--line" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
-        <button class="btn btn--ghost" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
+          ${auto ? `<div class="hint hint--reward small">Booksy: „${esc(currentPlanSvc)}” → ${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}. Właściwy przycisk jest podświetlony.</div>` : ''}
+          <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
+          <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
+        <button class="btn ${mcls('package_visit', 'btn--ghost')}" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
         ${c.stamps > 0 ? '<button class="linkbtn" id="undoBtn" style="align-self:center">Cofnij ostatnią pieczątkę</button>' : ''}
       </section>
       <section class="panel" id="pkgBox" style="gap:10px" hidden></section>
@@ -1642,18 +1651,24 @@
   // Pakiet klientki: ile rytuałów wykorzystała i kiedy (to samo widzi w aplikacji w zakładce „Pakiet”).
   async function fillPkg(c, vs) {
     if (!vs) { try { vs = await Api.cardVisits(c.id); } catch (e) { vs = c.visits || []; } }
+    if (Api.cardPlanned && (!pkgPlanned || pkgPlanned.id !== c.id)) pkgPlanned = { id: c.id, list: (await Api.cardPlanned(c.id).catch(() => null)) || [] };
+    const pl = pkgPlanned && pkgPlanned.id === c.id ? pkgPlanned.list : [];
     const box = sheetIn.querySelector('#pkgBox');
     if (!box || !current || current.id !== c.id) return;
-    const p = Rules.packages(vs)[0];
-    if (!p || (p.done && Date.now() - new Date(p.used[p.used.length - 1].at) > 30 * 864e5)) { box.hidden = true; return; }
+    const p = Rules.packages(vs, pl)[0];
+    const lastAt = p && p.used.length ? new Date(p.used[p.used.length - 1].at) : 0;
+    if (!p || (p.done && !p.planned.length && Date.now() - lastAt > 30 * 864e5)) { box.hidden = true; return; }
     const n = p.used.length;
-    const canSize = p.boughtAt && !p.fromShop;
+    const canSize = p.boughtAt && !p.fromShop && !p.fromBooksy;
+    const hm = (u) => u.start_at ? new Date(u.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : '';
     box.hidden = false;
     box.innerHTML = `
       <div class="row"><span class="eyebrow eyebrow--gold">${p.done ? 'Pakiet wykorzystany' : 'Pakiet'}</span><span class="strong gold">${p.size ? n + ' / ' + p.size : n + ' ' + UI.plural(n, 'rytuał', 'rytuały', 'rytuałów')}</span></div>
       ${p.service ? `<span class="small">${esc(p.service)}${p.boughtAt ? ' · kupiony ' + esc(UI.fmtShort(p.boughtAt)) : ''}</span>` : ''}
       ${p.size ? `<span class="strong gold">${p.done ? 'Wykorzystane wszystkie ' + p.size : 'Wykorzystane ' + n + ' z ' + p.size + ' · ' + UI.plural(p.left, 'został', 'zostały', 'zostało') + ' ' + p.left}</span>` : ''}
-      ${n ? `<div>${p.used.map((u, k) => `<div class="list-row"><span class="small">${k + 1}. ${esc(u.service && !/\d+\s*wizyt/i.test(u.service) ? u.service : 'Rytuał z pakietu')}</span><span class="small">${esc(UI.fmtDate(u.at))}</span></div>`).join('')}</div>` : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}
+      ${p.fromBooksy || p.buyPlannedAt ? '<span class="small">Rozpoznany z nazwy usługi w Booksy.</span>' : ''}
+      ${n ? `<div>${p.used.map((u, k) => `<div class="list-row"><span class="small">${k + 1}. ${esc(u.service && !/\d+\s*wizyt/i.test(u.service) ? u.service : 'Rytuał z pakietu')}</span><span class="small">${esc(UI.fmtDate(u.at))}</span></div>`).join('')}</div>` : p.planned.length ? '' : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}
+      ${p.planned.length ? `<div>${p.planned.map((u, k) => `<div class="list-row"><span class="small">${n + k + 1}. umówiona${k === 0 && p.buyPlannedAt && !n ? ' · zakup pakietu' : ''}</span><span class="small gold">${esc(UI.fmtDate(u.at))}${u.start_at ? ' ' + esc(hm(u)) : ''}</span></div>`).join('')}</div>` : ''}
       ${canSize && !p.size ? `<span class="small gold">Ile rytuałów ma ten pakiet? Klientka zobaczy w aplikacji, ile jej zostało.</span>
         <div class="btn-row">${[3, 5, 10].map((k) => `<button class="btn btn--line btn--sm" data-pkg-size="${k}">${k}</button>`).join('')}<button class="btn btn--ghost btn--sm" data-pkg-size="0">Inna</button></div>` : ''}
       ${canSize && p.size ? '<button class="linkbtn" data-pkg-size="0" style="align-self:flex-start">Zmień liczbę rytuałów w pakiecie</button>' : ''}`;
@@ -1718,11 +1733,16 @@
     const n = c.stamps + 1;
     btn.disabled = true;
     try {
+      const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
       current = await Api.recordVisit(c.id, mode, service, currentPlan);
+      // zakup pakietu z Booksy („… 3 wizyty”): liczba rytuałów zapisuje się sama
+      if (mode === 'package_buy' && auto && auto.size && Api.setPackageSize) await Api.setPackageSize(c.id, auto.size).catch(() => {});
+      pkgPlanned = null;
       current = (await Api.getCard(c.id).catch(() => null)) || current; // pieczątki za polecenie dopisuje baza
       if (mode !== 'package_visit') Api.notifyStamp(c.id, current.stamps).catch(() => {});
       if (service) lastService = service;
       currentPlan = null;
+      currentPlanSvc = '';
       const first = c.name.split(' ')[0];
       if (mode === 'package_visit') toast('Zapisano wizytę z pakietu (bez pieczątki).');
       else if (mode === 'stamp' && c.ref_welcome && n !== 5 && n !== 10) toast('Pierwszy rytuał z polecenia ' + first + ': nalicz rabat −10%.', 'reward');
