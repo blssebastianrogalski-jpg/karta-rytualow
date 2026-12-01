@@ -654,16 +654,26 @@
 
   function renderRequest() {
     const services = ['Nie wiem, doradź mi', ...(CFG.SERVICES || [])];
+    // wizyta z pakietu: aplikacja sama nadaje numer (kolejny po odbytych i już umówionych)
+    const pk = packages()[0];
+    const pkOpen = pk && !pk.closed && pk.size && (pk.used.length + pk.planned.length) < pk.size;
+    const pkBase = pk ? cleanService(pk.service || '').replace(/\s*[—–-]?\s*\d+\s*wizyt\w*/i, '').trim() : '';
+    const pkNo = pkOpen ? pk.used.length + pk.planned.length + 1 : 0;
+    let pkVal = pkOpen ? ('WIZYTY Pakietowe ' + pkBase + ' (' + pkNo + ' z ' + pk.size + ')').slice(0, 80) : 'WIZYTY Pakietowe';
+    let pkLabel = pkOpen ? 'Wizyta z pakietu' + (pkBase ? ' ' + pkBase : '') + ' · ' + pkNo + ' z ' + pk.size : 'Wizyta z pakietu (napisz w wiadomości, która)';
     const parts = Object.keys(PART);
     const moving = moveOf && (card.upcoming || []).find((u) => u.id === moveOf);
     if (moveOf && !moving) moveOf = null;
+    // przekładana wizyta z pakietu zostaje tą samą wizytą (ten sam numer)
+    const movingPk = moving && Rules.pkgFromService(moving.service) && Rules.pkgFromService(moving.service).type === 'visit';
+    if (movingPk) { pkVal = moving.service; pkLabel = 'Wizyta z pakietu (ta sama)'; }
     const svcNow = moving && moving.service ? services.find((x) => x === moving.service || cleanService(x) === cleanService(moving.service)) : null;
     main.innerHTML = `
       <button class="back" id="reqBack">‹ Karta</button>
       <h1>${moving ? 'Przełóż wizytę' : 'Umów wizytę'}</h1>
       <p class="lead" style="margin-top:-6px">${moving ? 'Teraz: ' + esc(visitWhen(moving)) + '. Wybierz nowy dzień i porę. Obecny termin zostaje, dopóki nie potwierdzę nowego.' : retryOf ? 'Wybierz inny dzień albo porę. Sprawdzę ją i odezwę się.' : 'Napisz, kiedy chcesz przyjść. Potwierdzę termin SMS-em, a wizyta pojawi się na Twojej karcie.'}</p>
       <form class="panel" id="reqForm" novalidate>
-        <div class="field"><label for="rService">Rytuał</label><select class="input" id="rService">${services.map((x, i) => `<option value="${i ? esc(x) : ''}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+        <div class="field"><label for="rService">Rytuał</label><select class="input" id="rService">${services.map((x, i) => `<option value="${i ? esc(x) : ''}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="${esc(pkVal)}"${movingPk || (!svcNow && !moving && pkOpen) ? ' selected' : ''}>${esc(pkLabel)}</option></select></div>
         <div class="field"><label for="rDay">Dzień</label><input class="input" id="rDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(60)}" value="${reqDay && reqDay >= Rules.dayPL(0) && reqDay <= Rules.dayPL(60) ? reqDay : Rules.dayPL(1)}">
           <div id="rClosed" role="status" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:4px"></div></div>
         <div class="field"><label for="rTime">Konkretna godzina (jeśli chcesz)</label><input class="input" id="rTime" type="time" min="08:00" max="21:00" step="900"></div>
