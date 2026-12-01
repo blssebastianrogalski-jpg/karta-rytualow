@@ -651,7 +651,7 @@
   }
 
   // Regulamin wizyt pkt 5: odwołanie albo przełożenie później niż 24 h przed wizytą = wizyta nieodbyta
-  const LATE_TEXT = 'Do wizyty zostało mniej niż 24 godziny. Zgodnie z Regulaminem wizyt odwołanie albo przełożenie wizyty tak późno liczy się jako wizyta nieodbyta, a przy kolejnych takich sytuacjach następna rezerwacja wymaga zadatku.';
+  const LATE_TEXT = 'Do wizyty zostało mniej niż 24 godziny. Zgodnie z Regulaminem wizyt odwołanie albo przełożenie wizyty tak późno liczy się jako wizyta nieodbyta. Dwie nieodbyte wizyty w roku kalendarzowym oznaczają zadatek 50% ceny rytuału przy kolejnej rezerwacji.';
   function lateVisit(u) {
     const at = u.start_at ? new Date(u.start_at) : new Date(u.day + 'T09:00:00');
     return at - Date.now() < 24 * 36e5;
@@ -706,7 +706,7 @@
     main.innerHTML = `
       <button class="back" id="reqBack">‹ Karta</button>
       <h1>${moving ? 'Przełóż wizytę' : 'Umów wizytę'}</h1>
-      <p class="lead" style="margin-top:-6px">${moving ? 'Teraz: ' + esc(visitWhen(moving)) + '. Wybierz nowy dzień i porę. Obecny termin zostaje, dopóki nie potwierdzę nowego. Zgodnie z Regulaminem wizyt przełożenie liczy się tak samo jak odwołanie wizyty.' : retryOf ? 'Wybierz inny dzień albo porę. Sprawdzę ją i odezwę się.' : 'Napisz, kiedy chcesz przyjść. Potwierdzę termin SMS-em, a wizyta pojawi się na Twojej karcie.'}</p>
+      <p class="lead" style="margin-top:-6px">${moving ? 'Teraz: ' + esc(visitWhen(moving)) + '. Wybierz nowy dzień i porę. Obecny termin zostaje, dopóki nie potwierdzę nowego. Przełożenie jest bezpłatne najpóźniej 24 godziny przed wizytą.' : retryOf ? 'Wybierz inny dzień albo porę. Sprawdzę ją i odezwę się.' : 'Napisz, kiedy chcesz przyjść. Potwierdzę termin SMS-em, a wizyta pojawi się na Twojej karcie.'}</p>
       <form class="panel" id="reqForm" novalidate>
         <div class="field"><label for="rService">Rytuał</label><select class="input" id="rService">${services.map((x, i) => `<option value="${i ? esc(x) : ''}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="${esc(pkVal)}"${movingPk || (!svcNow && !moving && pkOpen) ? ' selected' : ''}>${esc(pkLabel)}</option></select></div>
         <div class="field"><label for="rDay">Dzień</label><input class="input" id="rDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(60)}" value="${reqDay && reqDay >= Rules.dayPL(0) && reqDay <= Rules.dayPL(60) ? reqDay : Rules.dayPL(1)}">
