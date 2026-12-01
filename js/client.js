@@ -13,6 +13,7 @@
   let gapPick = null;      // wybrana godzina z wolnego terminu: { id, at, max }
   let screen = 'card';
   let allVisits = null;    // cała historia wizyt (zakładki „Moje rytuały” i „Pakiet”)
+  let allPlanned = null;   // wszystkie umówione wizyty (pakiet z Booksy widzi też te daleko do przodu)
   let pushOn = null;       // czy ten telefon ma zapisaną subskrypcję powiadomień (null = nie wiem)
   let poll = null;
   let installEvt = null;
@@ -432,7 +433,7 @@
     const consentBox = !consentAsked() && card.phone && myConsent === false ? `<section class="panel" style="gap:10px" aria-label="Zgoda na SMS"><span class="small">${esc(CONSENT_TEXT)}</span><div class="btn-row"><button class="btn btn--ghost btn--sm" id="consentNo">Nie, dziękuję</button><button class="btn btn--gold btn--sm" id="consentYes">Zgadzam się</button></div></section>` : '';
     const visits = Rules.rituals(allVisits || card.visits).slice(0, 3);
     const pkg = packages()[0];
-    const pkgTile = pkg && !pkg.done ? `<button class="panel panel--gold" data-go="pakiet" style="text-align:left;color:inherit;cursor:pointer;gap:4px"><span class="eyebrow eyebrow--gold">Twój pakiet${pkg.service && !pkg.fromShop ? ' · ' + esc(cleanService(pkg.service)) : ''}</span><span class="strong" style="font-size:17px">${pkgHead(pkg)} →</span></button>` : '';
+    const pkgTile = pkg && (!pkg.done || pkg.planned.length) && !pkg.closed ? `<button class="panel panel--gold" data-go="pakiet" style="text-align:left;color:inherit;cursor:pointer;gap:4px"><span class="eyebrow eyebrow--gold">Twój pakiet${pkg.service && !pkg.fromShop ? ' · ' + esc(cleanService(pkg.service)) : ''}</span><span class="strong" style="font-size:17px">${pkgHead(pkg)} →</span></button>` : '';
     const upcoming = card.upcoming || [];
     const next = upcoming.length ? `<section class="panel" style="gap:6px" aria-label="Najbliższa wizyta">
         <span class="eyebrow eyebrow--gold">${upcoming.length > 1 ? 'Twoje najbliższe wizyty' : 'Twoja najbliższa wizyta'}</span>
@@ -849,11 +850,15 @@
 
   // ---------- moje rytuały i pakiet ----------
   async function loadVisits() {
-    try { allVisits = await Api.myVisits(CardStore.get()); }
-    catch (e) { allVisits = allVisits || null; } // bez nowej funkcji w bazie: ostatnie wizyty z karty
+    const [v, pl] = await Promise.all([
+      Api.myVisits(CardStore.get()).catch(() => undefined),
+      Api.myPlanned ? Api.myPlanned(CardStore.get()).catch(() => undefined) : undefined
+    ]);
+    if (v !== undefined) allVisits = v; // bez nowej funkcji w bazie: ostatnie wizyty z karty
+    if (pl !== undefined) allPlanned = pl; // bez nowej funkcji: najbliższe wizyty z karty
     navTabs();
   }
-  const packages = () => Rules.packages(allVisits || (card && card.visits) || []);
+  const packages = () => Rules.packages(allVisits || (card && card.visits) || [], allPlanned || (card && card.upcoming) || []);
   function navTabs() {
     const b = nav.querySelector('[data-go="pakiet"]');
     if (b) b.hidden = !packages().length;
@@ -862,10 +867,13 @@
   const dayFmt = (iso) => new Intl.DateTimeFormat('pl-PL', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Warsaw' }).format(new Date(iso));
   const monthFmt = (iso) => { const s = new Intl.DateTimeFormat('pl-PL', { month: 'long', year: 'numeric', timeZone: 'Europe/Warsaw' }).format(new Date(iso)); return s.charAt(0).toUpperCase() + s.slice(1); };
   function ritualName(v) {
+    if (v.kind === 'booksy' && Rules.pkgKind(v)) return 'Rytuał z pakietu';
     if (v.service && !/\d+\s*wizyt/i.test(v.service)) return cleanService(v.service);
     return v.kind === 'birthday' ? 'Rytuał urodzinowy' : v.kind === 'package_visit' || v.kind === 'package_buy' ? 'Rytuał z pakietu' : 'Rytuał';
   }
   function ritualTags(v) {
+    const k = Rules.pkgKind(v);
+    if (v.kind === 'booksy' && k) return k === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : ' <span class="tag">z pakietu</span>';
     return (v.kind === 'package_visit' ? ' <span class="tag">z pakietu</span>' : '')
       + (v.kind === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : '')
       + (v.kind === 'birthday' ? ' <span class="tag tag--solid">urodziny −20%</span>' : v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : '');
@@ -873,8 +881,11 @@
   function ritualRow(v) { return `<div class="list-row"><span>${esc(ritualName(v))}${ritualTags(v)}</span><span>${UI.fmtShort(v.created_at)}</span></div>`; }
   function pkgHead(p) {
     const n = p.used.length;
+    if (!n && p.planned.length && p.buyPlannedAt) return `Pakiet ${p.size ? p.size + ' ' + UI.plural(p.size, 'rytuał', 'rytuały', 'rytuałów') : ''} · start ${UI.fmtShort(p.planned[0].at)}`;
+    if (p.closed && !p.done) return `Wykorzystane: ${n} ${UI.plural(n, 'rytuał', 'rytuały', 'rytuałów')}`;
     return p.size ? `Wykorzystane ${n} z ${p.size}` + (p.done ? '' : ` · ${UI.plural(p.left, 'został', 'zostały', 'zostało')} ${p.left}`) : `Wykorzystane: ${n} ${UI.plural(n, 'rytuał', 'rytuały', 'rytuałów')}`;
   }
+  const pkgWhen = (u) => u.start_at ? dayFmt(u.start_at) + ', ' + new Date(u.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : dayFmt(u.day + 'T12:00:00');
 
   function renderRituals() {
     const list = Rules.rituals(allVisits || card.visits);
@@ -902,14 +913,18 @@
     const list = packages();
     const one = (p, i) => {
       const n = p.used.length;
+      const pl = p.planned || [];
+      const active = i === 0 && !p.closed && (!p.done || pl.length);
       const grid = p.size ? `<div class="pkg-grid">${Array.from({ length: p.size }, (_, k) => `<span class="pkg-dot${k < n ? ' pkg-dot--on' : ''}">${k + 1}</span>`).join('')}</div>` : '';
-      return `<section class="panel${i === 0 && !p.done ? ' panel--gold' : ''}" style="gap:12px" aria-label="Pakiet">
-        <div class="row"><span class="eyebrow eyebrow--gold">${p.done ? 'Pakiet wykorzystany' : i === 0 ? 'Twój pakiet' : 'Wcześniejszy pakiet'}</span>${p.size ? `<span class="strong">${n} / ${p.size}</span>` : ''}</div>
+      const usedName = (u) => (u.service && !/\d+\s*wizyt/i.test(u.service) && !Rules.pkgFromService(u.service) ? cleanService(u.service) : 'Rytuał z pakietu');
+      return `<section class="panel${active ? ' panel--gold' : ''}" style="gap:12px" aria-label="Pakiet">
+        <div class="row"><span class="eyebrow eyebrow--gold">${p.done && !pl.length ? 'Pakiet wykorzystany' : active ? 'Twój pakiet' : 'Wcześniejszy pakiet'}</span>${p.size && !(p.closed && !p.done) ? `<span class="strong">${n} / ${p.size}</span>` : ''}</div>
         ${p.service ? `<span class="strong" style="font-size:17px">${esc(cleanService(p.service))}</span>` : ''}
-        ${p.boughtAt ? `<span class="small">Kupiony ${esc(UI.fmtDate(p.boughtAt))}</span>` : ''}
-        ${grid}
+        ${p.boughtAt ? `<span class="small">Kupiony ${esc(UI.fmtDate(p.boughtAt))}</span>` : p.buyPlannedAt ? `<span class="small">Zakup pakietu przy pierwszej wizycie: ${esc(UI.fmtDate(p.buyPlannedAt))}</span>` : ''}
+        ${p.closed && !p.done ? '' : grid}
         <span class="strong gold">${esc(pkgHead(p))}</span>
-        ${n ? `<div class="panel panel--tight" style="background:none;border:none;padding:0">${p.used.map((u, k) => `<div class="list-row"><span>${k + 1}. ${esc(u.service && !/\d+\s*wizyt/i.test(u.service) ? cleanService(u.service) : 'Rytuał z pakietu')}</span><span style="text-align:right">${esc(dayFmt(u.at))}</span></div>`).join('')}</div>` : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}
+        ${n ? `<div class="panel panel--tight" style="background:none;border:none;padding:0">${p.used.map((u, k) => `<div class="list-row"><span>${k + 1}. ${esc(usedName(u))}</span><span style="text-align:right">${esc(dayFmt(u.at))}</span></div>`).join('')}</div>` : pl.length ? '' : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}
+        ${pl.length ? `<span class="eyebrow">${pl.length > 1 ? 'Umówione wizyty z pakietu' : 'Umówiona wizyta z pakietu'}</span><div class="panel panel--tight" style="background:none;border:none;padding:0">${pl.map((u, k) => `<div class="list-row"><span>${n + k + 1}. ${k === 0 && p.buyPlannedAt && !n ? 'Zakup pakietu i rytuał' : 'Rytuał z pakietu'}</span><span class="strong gold" style="text-align:right">${esc(pkgWhen(u))}</span></div>`).join('')}</div>` : ''}
         ${p.size ? '' : '<span class="small">Liczbę rytuałów w pakiecie dopiszę przy najbliższej wizycie.</span>'}
       </section>`;
     };

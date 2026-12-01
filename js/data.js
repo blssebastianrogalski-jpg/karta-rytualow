@@ -39,35 +39,69 @@
     }
   };
 
+  // Rozpoznawanie pakietów po nazwie usługi z Booksy (2026-12-01, zaakceptowana lista nazw):
+  //  „Kobido START — 3 wizyty”, „Kobido RYTUAŁ — 5 wizyt” (liczba + „wizyt”) = zakup pakietu i pierwszy rytuał z niego,
+  //  „Pakiety …”, „WIZYTY Pakietowe …” = kolejna wizyta z pakietu. Inne nazwy = zwykły rytuał.
+  Rules.pkgFromService = function (service) {
+    const s = String(service || '');
+    const m = s.match(/(\d+)\s*wizyt/i);
+    if (m && +m[1] >= 2 && +m[1] <= 50) return { type: 'buy', size: +m[1] };
+    if (/^\W*pakiet/i.test(s) || /wizyt\w*\s+pakietow/i.test(s)) return { type: 'visit' };
+    return null;
+  };
+  // Rodzaj wpisu do liczenia pakietu: wpisy zapisane w panelu zostają jak są (decyzja właścicielki),
+  // a historia z Booksy (kind 'booksy') jest rozpoznawana po nazwie usługi. Pieczątek to nie zmienia.
+  Rules.pkgKind = function (v) {
+    if (!v) return null;
+    if (v.kind === 'package_buy' || v.kind === 'package_visit') return v.kind;
+    if (v.kind === 'booksy') { const r = Rules.pkgFromService(v.service); return r ? (r.type === 'buy' ? 'package_buy' : 'package_visit') : null; }
+    return null;
+  };
+
   // Pakiety z historii wizyt (od najnowszego). Zakup w sklepie ma liczbę w nazwie („5 wizyt”) i nie jest rytuałem.
-  // Zakup zapisany w panelu przy wizycie („Zakup pakietu”) to już pierwszy rytuał z pakietu.
+  // Zakup zapisany w panelu przy wizycie („Zakup pakietu”) to już pierwszy rytuał z pakietu, tak samo wizyta z Booksy „… 3 wizyty”.
   // Kolejne „Wizyty z pakietu” trafiają do ostatnio kupionego pakietu.
-  Rules.packages = function (visits) {
-    const list = (visits || []).filter((v) => v.kind === 'package_buy' || v.kind === 'package_visit')
+  // planned (opcjonalnie): umówione wizyty z planu ({ day, start_at, service }); te o nazwie pakietowej z Booksy
+  // dopisują się do pakietu jako „zaplanowane”, a „… 3 wizyty” w przyszłości otwiera nowy pakiet.
+  Rules.packages = function (visits, planned) {
+    const list = (visits || []).filter((v) => Rules.pkgKind(v))
       .slice().sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
     const out = [];
     let cur = null;
     for (const v of list) {
       const t = new Date(v.created_at).getTime();
-      if (v.kind === 'package_buy') {
+      const kind = Rules.pkgKind(v);
+      if (kind === 'package_buy') {
         // TRANSFORMACJA ze sklepu = dwa wiersze naraz (2 pieczątki), to wciąż jeden pakiet
-        if (cur && cur.boughtAt && cur.service === (v.service || '') && t - new Date(cur.boughtAt).getTime() < 10 * 60e3) {
+        if (v.kind === 'package_buy' && cur && cur.boughtAt && cur.service === (v.service || '') && t - new Date(cur.boughtAt).getTime() < 10 * 60e3) {
           if (v.package_size) cur.size = v.package_size;
           continue;
         }
         const m = String(v.service || '').match(/(\d+)\s*wizyt/i);
-        const fromShop = !!m;
-        cur = { service: v.service || '', boughtAt: v.created_at, size: v.package_size || (m ? +m[1] : null), fromShop, used: [] };
+        const fromShop = v.kind === 'package_buy' && !!m;
+        cur = { service: v.service || '', boughtAt: v.created_at, size: v.package_size || (m ? +m[1] : null), fromShop, fromBooksy: v.kind === 'booksy', used: [], planned: [] };
         if (!fromShop) cur.used.push({ at: v.created_at, service: v.service || '' });
         out.push(cur);
       } else {
-        if (!cur) { cur = { service: '', boughtAt: null, size: null, fromShop: false, used: [] }; out.push(cur); }
+        if (!cur) { cur = { service: '', boughtAt: null, size: null, fromShop: false, used: [], planned: [] }; out.push(cur); }
         cur.used.push({ at: v.created_at, service: v.service || '' });
       }
     }
-    out.forEach((p) => {
+    const plan = (planned || []).map((p) => ({ p, r: Rules.pkgFromService(p.service), at: p.start_at || (p.day + 'T12:00:00') }))
+      .filter((x) => x.r).sort((a, b) => new Date(a.at) - new Date(b.at));
+    for (const { p, r, at } of plan) {
+      const free = cur && cur.size ? cur.size - cur.used.length - cur.planned.length : 1;
+      if (r.type === 'buy' || !cur || free <= 0) {
+        cur = { service: p.service || '', boughtAt: null, buyPlannedAt: r.type === 'buy' ? at : null, size: r.size || null, fromShop: false, used: [], planned: [] };
+        out.push(cur);
+      }
+      cur.planned.push({ at, day: p.day, start_at: p.start_at || null, service: p.service || '', id: p.id });
+    }
+    out.forEach((p, i) => {
       p.left = p.size ? Math.max(0, p.size - p.used.length) : null;
       p.done = !!p.size && p.used.length >= p.size;
+      // po nim zaczął się kolejny pakiet: traktuję go jako zamknięty (bez „zostało”)
+      p.closed = i < out.length - 1;
     });
     return out.reverse();
   };
@@ -347,6 +381,8 @@
       savePushSubscription: async () => null,
       myVisits: (token) => run(() => { const c = load().cards.find((x) => x.token === token); return c ? JSON.parse(JSON.stringify(c.visits || [])) : []; }),
       cardVisits: (id) => run(() => { guard(); const c = load().cards.find((x) => x.id === id); return c ? JSON.parse(JSON.stringify(c.visits || [])) : []; }),
+      myPlanned: (token) => run(() => { const db = load(); const c = db.cards.find((x) => x.token === token); const t = Rules.dayPL(0); return c ? (db.plan || []).filter((p) => p.card_id === c.id && p.status === 'planned' && p.day >= t) : []; }),
+      cardPlanned: (id) => run(() => { guard(); const t = Rules.dayPL(0); return (load().plan || []).filter((p) => p.card_id === id && p.status === 'planned' && p.day >= t); }),
       setPackageSize: (id, n) => run(() => { guard();
         if (!(n >= 1 && n <= 50)) throw new Error('Podaj liczbę rytuałów od 1 do 50.');
         const db = load(); const c = db.cards.find((x) => x.id === id);
@@ -1098,6 +1134,8 @@
         return r.cards;
       },
       myVisits: (token) => rpc('my_visits', { p_token: token }),
+      myPlanned: (token) => rpc('my_planned', { p_token: token }),
+      cardPlanned: (id) => rpc('card_planned', { p_id: id }),
       cardVisits: (id) => rpc('card_visits', { p_id: id }),
       setPackageSize: (id, n) => rpc('set_package_size', { p_id: id, p_size: n }),
       myConsent: (token) => rpc('my_consent', { p_token: token }),
