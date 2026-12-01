@@ -1528,7 +1528,7 @@
         ${full ? '<button class="btn btn--paper" id="newCardBtn">Rozpocznij nową kartę</button>' : `
           <div class="field"><label for="svc">Rytuał</label><select class="input" id="svc"><option value="">— wybierz (opcjonalnie) —</option>${services}</select></div>
           <span class="label small">Rodzaj wizyty</span>
-          ${auto ? `<div class="hint hint--reward small">Booksy: „${esc(currentPlanSvc)}” → ${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}. Właściwy przycisk jest podświetlony.</div>` : ''}
+          ${auto ? `<p class="small" style="margin:0;color:var(--text-2)">W Booksy ta wizyta to „${esc(currentPlanSvc)}”, czyli <span class="gold">${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}</span>. Kliknij złoty przycisk poniżej.</p>` : ''}
           <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
           <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
         <button class="btn ${mcls('package_visit', 'btn--ghost')}" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
@@ -1655,7 +1655,9 @@
     const pl = pkgPlanned && pkgPlanned.id === c.id ? pkgPlanned.list : [];
     const box = sheetIn.querySelector('#pkgBox');
     if (!box || !current || current.id !== c.id) return;
-    const p = Rules.packages(vs, pl)[0];
+    const all = Rules.packages(vs, pl);
+    // otwarte z planu: pokaż pakiet, do którego należy ta wizyta (np. ostatnia ze starego pakietu, a nie nowy)
+    const p = (currentPlan && all.find((x) => x.planned.some((u) => String(u.id) === String(currentPlan)))) || all[0];
     const lastAt = p && p.used.length ? new Date(p.used[p.used.length - 1].at) : 0;
     if (!p || (p.done && !p.planned.length && Date.now() - lastAt > 30 * 864e5)) { box.hidden = true; return; }
     const n = p.used.length;
