@@ -1570,6 +1570,7 @@
         <label class="check" id="smsOkRow" hidden><input type="checkbox" id="smsOk"> <span>Zgoda na SMS (życzenia urodzinowe przychodzą też SMS-em)</span></label>
         <label class="check" id="reviewRow" hidden><input type="checkbox" id="reviewDone"> <span>Wystawiła opinię w Google (nie dostaje już próśb o opinię)</span></label>
         <label class="check small" id="reviewQuietRow" hidden style="margin-left:28px"><input type="checkbox" id="reviewQuiet"> <span>Bez powiadomienia o pieczątce za opinię</span></label>
+        <div id="reviewLog" class="hint" hidden style="display:flex;flex-direction:column;gap:4px"></div>
         <div class="row"><span class="small">Karta od</span><span>${esc(UI.fmtDate(c.created_at))}</span></div>
         ${c.referred_by_name ? `<div class="row"><span class="small">Z polecenia</span><span>${esc(c.referred_by_name)}</span></div>` : Api.setReferral ? `<button class="linkbtn" id="refSetBtn" style="align-self:flex-start">Przyszła z polecenia? Przypisz polecającą</button><div id="refSetBox" hidden style="display:flex;flex-direction:column;gap:8px"><input class="input" id="refSetQ" placeholder="Imię lub nazwisko polecającej" autocomplete="off"><div id="refSetList"></div></div>` : ''}
         ${c.ref_count ? `<div class="row"><span class="small">Poleciła</span><span>${c.ref_count} ${UI.plural(c.ref_count, 'osobę', 'osoby', 'osób')}${c.ref_rewarded < c.ref_count ? ' · ' + (c.ref_count - c.ref_rewarded) + ' przed wizytą' : ''}</span></div>` : ''}
@@ -1627,12 +1628,32 @@
       try { await Api.setSmsConsent(c.id, smsOk.checked); toast(smsOk.checked ? 'Zapisano zgodę na SMS.' : 'Bez SMS dla tej karty.'); }
       catch (e) { smsOk.checked = !smsOk.checked; fail(e); }
     });
+    fillReviewLog(c);
     const revDone = $('#reviewDone');
     Api.reviewDone(c.id).then((ok) => { revDone.checked = !!ok; $('#reviewRow').hidden = false; $('#reviewQuietRow').hidden = !!ok; }).catch(() => {});
     revDone.addEventListener('change', async () => {
       try { await Api.setReviewDone(c.id, revDone.checked); toast(revDone.checked ? 'Zapisano: opinia wystawiona.' : 'Prośby o opinię znów włączone.'); if (revDone.checked) { const fresh = await Api.getCard(c.id).catch(() => null); if (fresh && fresh.stamps !== c.stamps) { current = fresh; const quiet = $('#reviewQuiet') && $('#reviewQuiet').checked; if (!quiet) Api.notifyStamp(c.id, fresh.stamps).catch(() => {}); toast('Dopisano pieczątkę za opinię: ' + c.name + ' (' + fresh.stamps + '/10)' + (quiet ? ', bez powiadomienia.' : '.')); renderCard(); } } }
       catch (e) { revDone.checked = !revDone.checked; fail(e); }
     });
+  }
+
+  // Opinia w Google: na jakim rytuale klientka była przed prośbą, kliknięciem i pieczątką za opinię.
+  // Google nie pozwala wpisać usługi do opinii, więc to tylko podpowiedź dla mnie (np. przy odpowiedzi na opinię).
+  async function fillReviewLog(c) {
+    const box = sheetIn.querySelector('#reviewLog');
+    if (!box || !Api.reviewHistory) return;
+    let h;
+    try { h = await Api.reviewHistory(c.id); } catch (e) { return; } // baza jeszcze bez opinie-usluga.sql
+    if (!h || current !== c) return;
+    const when = (iso) => { const d = new Date(iso); return UI.fmtShort(iso) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const svc = (s) => s ? '<span class="gold">' + esc(s) + '</span>' : '<span style="color:var(--muted)">rytuał nieznany</span>';
+    const rows = [];
+    (h.requests || []).slice(0, 4).forEach((r) => rows.push(`<span class="small">${r.step === 1 ? 'Prośba o opinię' : 'Przypomnienie o opinii'} ${esc(when(r.sent_at))} (${[r.push && 'push', r.sms && 'SMS'].filter(Boolean).join(' + ') || '—'}) · ${svc(r.service)}</span>`));
+    if (h.clicked_at) rows.push(`<span class="small">Kliknęła „Zostaw opinię w Google” ${esc(when(h.clicked_at))} · po rytuale ${svc(h.clicked_service)}</span>`);
+    if (h.done_at || h.stamp_at) rows.push(`<span class="small">${h.stamp_at ? 'Pieczątka za opinię ' + esc(when(h.stamp_at)) : 'Opinia oznaczona ' + esc(when(h.done_at))} · po rytuale ${svc(h.done_service)}</span>`);
+    if (!rows.length) return;
+    box.innerHTML = '<span class="small strong">Opinia w Google: na jakim rytuale była</span>' + rows.join('');
+    box.hidden = false;
   }
 
   // Nadchodzące wizyty klientki: z planu dnia (wpisane w panelu, potwierdzone prośby i Booksy) na najbliższe 2 miesiące.
