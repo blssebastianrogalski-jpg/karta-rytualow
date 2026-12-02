@@ -46,6 +46,21 @@ window.APP_CONFIG = {
     'Masaż gorącą świecą',
     'Masaż głowy, karku i obręczy barkowej'
   ],
+  // Vouchery: rytuał już opłacony (voucher ze sklepu z kodem albo papierowy). Nazwy pasują do usług
+  // „VOUCHER …” w Wolnym Okienku i w Booksy, więc most rozpoznaje je sam. Czas jak rytuał bez vouchera.
+  VOUCHERS: [
+    'Voucher Kobido UP®',
+    'Voucher Master Kobido UP®',
+    'Voucher Ukojenie Dla Żuchwy i Twarzy',
+    'Voucher Head SPA Premium',
+    'Voucher Refleksologia Stóp Premium',
+    'Voucher Masaż relaksacyjny 60 min',
+    'Voucher Masaż relaksacyjny 90 min',
+    'Voucher Masaż relaksacyjno-aromaterapeutyczny 60 min',
+    'Voucher Masaż relaksacyjno-aromaterapeutyczny 90 min',
+    'Voucher Ciepło, które otula (masaż gorącą świecą)',
+    'Voucher Odprężający masaż głowy, szyi i obręczy'
+  ],
   // Sekcje list rytuałów w panelu (jak w Wolnym Okienku). Rytuał spoza sekcji trafia do „Pozostałe”.
   SERVICE_GROUPS: [
     { title: 'Twarz i naturalny lifting', items: ['Kobido UP®', 'Master Kobido UP®', 'SEIKAO®', 'Ukojenie Dla Żuchwy i Twarzy'] },

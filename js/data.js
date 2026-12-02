@@ -49,6 +49,11 @@
     if (/^\W*pakiet/i.test(s) || /wizyt\w*\s+pakietow/i.test(s)) return { type: 'visit' };
     return null;
   };
+  // Wizyta z vouchera: usługa zaczyna się od „Voucher” (lista CFG.VOUCHERS, a z Booksy i Wolnego Okienka „VOUCHER …”).
+  Rules.isVoucher = (service) => /^\s*voucher/i.test(String(service || ''));
+  // „AB-12 cd” → „AB-12CD”; porównanie kodów tylko po literach i cyfrach (jak vouchery-wizyty.sql)
+  Rules.voucherCode = (code) => String(code || '').replace(/\s+/g, '').toUpperCase();
+  const voucherKey = (code) => Rules.voucherCode(code).replace(/[^A-Z0-9]/g, '');
   // Rodzaj wpisu do liczenia pakietu: wpisy zapisane w panelu zostają jak są (decyzja właścicielki),
   // a historia z Booksy (kind 'booksy') jest rozpoznawana po nazwie usługi. Pieczątek to nie zmienia.
   Rules.pkgKind = function (v) {
@@ -144,7 +149,11 @@
     brk: 30,
     dur: { 'Kobido UP®': 90, 'Master Kobido UP®': 120, 'Head SPA Premium': 90, 'Access Bars®': 75, 'Refleksologia Stóp Premium': 45,
       'Masaż relaksacyjny 60 min': 60, 'Masaż relaksacyjny 90 min': 90, 'Masaż aromaterapeutyczny 60 min': 60, 'Masaż aromaterapeutyczny 90 min': 90,
-      'Masaż gorącą świecą': 60, 'Masaż głowy, karku i obręczy barkowej': 45, 'Ukojenie Dla Żuchwy i Twarzy': 60, 'SEIKAO®': 90 },
+      'Masaż gorącą świecą': 60, 'Masaż głowy, karku i obręczy barkowej': 45, 'Ukojenie Dla Żuchwy i Twarzy': 60, 'SEIKAO®': 90 ,
+      'Voucher Kobido UP®': 90, 'Voucher Master Kobido UP®': 120, 'Voucher Ukojenie Dla Żuchwy i Twarzy': 60, 'Voucher Head SPA Premium': 90,
+      'Voucher Refleksologia Stóp Premium': 45, 'Voucher Masaż relaksacyjny 60 min': 60, 'Voucher Masaż relaksacyjny 90 min': 90,
+      'Voucher Masaż relaksacyjno-aromaterapeutyczny 60 min': 60, 'Voucher Masaż relaksacyjno-aromaterapeutyczny 90 min': 90,
+      'Voucher Ciepło, które otula (masaż gorącą świecą)': 60, 'Voucher Odprężający masaż głowy, szyi i obręczy': 45 },
     minutes(s) { return s ? Slots.dur[s] || 60 : Math.max(...Object.values(Slots.dur)); },
     ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
     hm(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); },
@@ -340,6 +349,36 @@
       if (cur) out.push(cur);
       return out;
     }
+    // voucher przy wizycie albo prośbie (jak vouchery-wizyty.sql): kto już ma ten kod
+    function demoVoucherTaken(db, code, skip) {
+      const k = voucherKey(code);
+      if (!k) return null;
+      for (const v of db.vouchers || []) {
+        if (v === skip || voucherKey(v.code) !== k) continue;
+        const p = v.plan_id && (db.plan || []).find((x) => x.id === v.plan_id);
+        const r = !v.plan_id && (db.requests || []).find((x) => x.id === v.request_id);
+        if (p ? p.status === 'skipped' : !(r && ['new', 'suggested', 'confirmed'].includes(r.status))) continue;
+        const c = db.cards.find((x) => x.id === (p ? p.card_id : r.card_id));
+        const d = p ? p.start_at || p.day + 'T12:00:00' : r.pref_day + 'T12:00:00';
+        return (c ? c.name : 'inna klientka') + ', ' + new Date(d).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' });
+      }
+      return null;
+    }
+    function demoVoucherAttach(db, where, code, paper) {
+      db.vouchers = db.vouchers || [];
+      const k = Rules.voucherCode(code) || null;
+      let v = db.vouchers.find((x) => (where.plan_id ? x.plan_id === where.plan_id : x.request_id === where.request_id));
+      if (!k && !paper) { if (v) db.vouchers = db.vouchers.filter((x) => x !== v); save(db); return null; }
+      if (k) {
+        if (!/^[A-Z0-9/_-]{3,40}$/.test(k)) throw new Error('Kod vouchera: same litery i cyfry (3–40 znaków).');
+        const who = demoVoucherTaken(db, k, v);
+        if (who) throw new Error('Ten kod vouchera jest już użyty: ' + who + '.');
+      }
+      if (!v) { v = Object.assign({ plan_id: null, request_id: null }, where); db.vouchers.push(v); }
+      v.code = k; v.paper = !k;
+      save(db);
+      return { code: v.code, paper: v.paper };
+    }
     // dodatkowa pieczątka po wizycie z wolnego terminu (jak wyzwalacz day_plan_gap_bonus)
     function gapBonus(db, c, p) {
       if (!p || !p.gap_offer_id || p.gap_bonus_at) return;
@@ -475,7 +514,7 @@
         if (!c) throw new Error('Nie znaleziono karty.');
         if (!r || r.id === c.id) throw new Error('Wybierz inną klientkę jako polecającą.');
         if (c.referred_by) throw new Error('Ta karta ma już zapisane polecenie.');
-        const n = (c.visits || []).filter((v) => ['stamp', 'package_buy', 'package_visit', 'birthday'].includes(v.kind)).length;
+        const n = (c.visits || []).filter((v) => ['stamp', 'package_buy', 'package_visit', 'voucher', 'birthday'].includes(v.kind)).length;
         if ((c.visits || []).some((v) => v.kind === 'booksy')) throw new Error('To stała klientka (była w studiu przed programem poleceń). Polecenie jest dla nowych klientek.');
         if (n > 1) throw new Error('Ta klientka ma już kilka wizyt w aplikacji. Polecenie liczy się tylko przed pierwszą wizytą albo zaraz po niej.');
         c.referred_by = r.id;
@@ -509,9 +548,9 @@
         Object.assign(c, { name: f.name.trim(), phone: f.phone || null, email: f.email || null, bday_day: f.day || null, bday_month: f.month || null, note: f.note || null });
       }); }),
       recordVisit: (id, mode, service, planId) => run(() => { guard(); return mutate(id, (c, db) => {
-        if (!['stamp', 'package_buy', 'package_visit'].includes(mode)) throw new Error('Nieznany rodzaj wizyty.');
+        if (!['stamp', 'package_buy', 'package_visit', 'voucher'].includes(mode)) throw new Error('Nieznany rodzaj wizyty.');
         let d = 0;
-        if (mode !== 'package_visit') {
+        if (mode !== 'package_visit' && mode !== 'voucher') {
           if (c.stamps >= 10) throw new Error('Karta jest pełna. Rozpocznij nową kartę.');
           c.stamps += 1;
           d = Rules.discountFor(c.stamps);
@@ -566,6 +605,45 @@
         }
         db.plan.push({ id: Date.now(), card_id: cardId, day, service: service || null, status: 'planned', start_at: st });
         save(db);
+      }),
+      // wizyty z voucherem (jak vouchery-wizyty.sql)
+      planAddVoucher: (cardId, service, day, time, code, paper) => run(() => {
+        guard();
+        if (!Rules.isVoucher(service)) throw new Error('Wybierz rytuał z sekcji „Vouchery”.');
+        if (!Rules.voucherCode(code) && !paper) throw new Error('Wpisz kod vouchera albo zaznacz „Voucher papierowy”.');
+        const db = load();
+        const who = demoVoucherTaken(db, code, null);
+        if (who) throw new Error('Ten kod vouchera jest już użyty: ' + who + '.');
+        day = day || Rules.dayPL(0);
+        db.plan = db.plan || [];
+        const st = time ? new Date(day + 'T' + time).toISOString() : null;
+        if (db.plan.some((p) => p.card_id === cardId && p.day === day && p.status === 'planned' && (!st || !p.start_at || p.start_at === st))) {
+          throw new Error(st ? 'Ta klientka jest już w planie na ten dzień bez godziny albo o tej samej godzinie. Najpierw ustaw godzinę tamtej wizyty.' : 'Ta klientka jest już w planie na ten dzień. Podaj godzinę, żeby dodać drugi zabieg.');
+        }
+        const p = { id: Date.now(), card_id: cardId, day, service, status: 'planned', start_at: st };
+        db.plan.push(p);
+        return demoVoucherAttach(db, { plan_id: p.id }, code, paper);
+      }),
+      planSetVoucher: (planId, code, paper) => run(() => {
+        guard(); const db = load();
+        const p = (db.plan || []).find((x) => x.id === planId);
+        if (!p) throw new Error('Nie znaleziono wizyty w planie.');
+        if (!Rules.isVoucher(p.service) && (Rules.voucherCode(code) || paper)) throw new Error('Najpierw wybierz rytuał z sekcji „Vouchery”.');
+        return demoVoucherAttach(db, { plan_id: planId }, code, paper);
+      }),
+      planVouchers: (from, to) => run(() => {
+        guard(); const db = load(); const out = {};
+        (db.vouchers || []).forEach((v) => { const p = v.plan_id && (db.plan || []).find((x) => x.id === v.plan_id); if (p && p.day >= from && p.day <= to) out[String(p.id)] = { code: v.code, paper: v.paper }; });
+        return out;
+      }),
+      planVoucher: (planId) => run(() => { guard(); const v = (load().vouchers || []).find((x) => x.plan_id === planId); return v ? { code: v.code, paper: v.paper } : null; }),
+      requestSetVoucher: (token, id, code, paper) => run(() => {
+        const db = load(); const c = db.cards.find((x) => x.token === token);
+        const r = c && (db.requests || []).find((x) => x.id === id && x.card_id === c.id);
+        if (!r) throw new Error('Nie znaleziono prośby.');
+        if (!['new', 'suggested'].includes(r.status)) throw new Error('Ta prośba jest już załatwiona.');
+        if (!Rules.isVoucher(r.service)) throw new Error('Wybierz voucher z listy „Mam voucher”.');
+        return demoVoucherAttach(db, { request_id: id }, code, paper);
       }),
       planSetTime: (planId, time) => run(() => {
         guard();
@@ -887,7 +965,8 @@
           .map((r) => {
             const c = db.cards.find((x) => x.id === r.card_id) || {};
             const m = r.move_of && (db.plan || []).find((x) => x.id === r.move_of);
-            return Object.assign({}, r, { name: c.name, stamps: c.stamps, card_phone: c.phone, move_from: m ? { day: m.day, start_at: m.start_at || null } : null });
+            const v = (db.vouchers || []).find((x) => x.request_id === r.id);
+            return Object.assign({}, r, { name: c.name, stamps: c.stamps, card_phone: c.phone, move_from: m ? { day: m.day, start_at: m.start_at || null } : null, voucher: v ? { code: v.code, paper: v.paper } : null });
           });
       }),
       requestConfirm: (id, day, time, service) => run(() => {
@@ -909,6 +988,9 @@
         if (p) { p.start_at = start; p.service = service || r.service || p.service; }
         else { p = { id: Date.now(), card_id: r.card_id, day, service: service || r.service, start_at: start, status: 'planned' }; db.plan.push(p); }
         Object.assign(r, { status: 'confirmed', confirmed_at: start, plan_id: p.id, service: service || r.service, reply: null, suggestions: null, handled_at: new Date().toISOString() });
+        // voucher z prośby przechodzi na wizytę (jak wyzwalacz booking_requests_voucher_to_plan)
+        const rv = (db.vouchers || []).find((x) => x.request_id === r.id && !x.plan_id);
+        if (rv && !(db.vouchers || []).some((x) => x.plan_id === p.id)) rv.plan_id = p.id;
         if (r.move_of && r.move_of !== p.id) {
           (db.requests || []).forEach((x) => { if (x.plan_id === r.move_of && x.status === 'confirmed') Object.assign(x, { status: 'cancelled', reply: 'Przełożona na nowy termin', handled_at: r.handled_at }); });
           db.plan = db.plan.filter((x) => !(x.id === r.move_of && x.status === 'planned' && !x.booking_id));
@@ -1196,6 +1278,14 @@
       planRange: (from, to) => rpc('plan_range', { p_from: from, p_to: to }),
       planAdd: (cardId, service, day, time) => rpc('plan_add', Object.assign({ p_card: cardId, p_service: service || null, p_day: day || null }, time ? { p_time: time } : {})),
       planSetTime: (planId, time) => rpc('plan_set_time', { p_plan_id: planId, p_time: time || null }),
+      // wizyty z voucherem (vouchery-wizyty.sql)
+      planAddVoucher: (cardId, service, day, time, code, paper) => rpc('plan_add_voucher', Object.assign({ p_card: cardId, p_service: service, p_day: day || null, p_code: code || null, p_paper: !!paper }, time ? { p_time: time } : {}))
+        .catch((e) => { throw noFn(e) ? new Error('Najpierw uruchom w Supabase plik vouchery-wizyty.sql.') : e; }),
+      planSetVoucher: (planId, code, paper) => rpc('plan_set_voucher', { p_plan_id: planId, p_code: code || null, p_paper: !!paper })
+        .catch((e) => { throw noFn(e) ? new Error('Najpierw uruchom w Supabase plik vouchery-wizyty.sql.') : e; }),
+      planVouchers: async (from, to) => { try { return await rpc('plan_vouchers', { p_from: from, p_to: to }); } catch (e) { if (noFn(e)) return null; throw e; } },
+      planVoucher: async (planId) => { try { return await rpc('plan_voucher', { p_plan_id: planId }); } catch (e) { if (noFn(e)) return null; throw e; } },
+      requestSetVoucher: (token, id, code, paper) => rpc('request_set_voucher', { p_token: token, p_id: id, p_code: code || null, p_paper: !!paper }),
       planSet: (planId, status) => rpc('plan_set', { p_plan_id: planId, p_status: status }),
       planRemove: (planId) => rpc('plan_remove', { p_plan_id: planId }),
       // zmiana wizyty (zmiana-wizyty.sql); bez tego SQL działa tylko to, co było wcześniej

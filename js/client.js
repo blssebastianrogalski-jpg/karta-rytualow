@@ -443,7 +443,7 @@
             : `<div class="btn-row" style="margin-top:6px"><button class="btn btn--line btn--sm" data-visit-move="${u.id}">Przełóż</button><button class="btn btn--ghost btn--sm" data-visit-cancel="${u.id}">Odwołaj</button></div>`}</div>`).join('')}
       </section>` : '';
     const reqBox = requestsBox();
-    const lastVisit = visits.find((v) => ['stamp', 'package_buy', 'package_visit', 'birthday'].includes(v.kind));
+    const lastVisit = visits.find((v) => ['stamp', 'package_buy', 'package_visit', 'voucher', 'birthday'].includes(v.kind));
     const recentVisit = lastVisit && Date.now() - new Date(lastVisit.created_at) < 7 * 864e5;
     // Opinia w Google: okienko widać zawsze (wcześniej tylko 7 dni po wizycie).
     // Po oznaczeniu „Już wystawiłam opinię” zostaje podziękowanie z linkiem do opinii.
@@ -706,13 +706,23 @@
     // przekładana wizyta z pakietu zostaje tą samą wizytą (ten sam numer)
     const movingPk = moving && Rules.pkgFromService(moving.service) && Rules.pkgFromService(moving.service).type === 'visit';
     if (movingPk) { pkVal = moving.service; pkLabel = 'Wizyta z pakietu (ta sama)'; }
-    const svcNow = moving && moving.service ? services.find((x) => x === moving.service || cleanService(x) === cleanService(moving.service)) : null;
+    const vouchers = CFG.VOUCHERS || [];
+    const svcNow = moving && moving.service ? [...services, ...vouchers].find((x) => x === moving.service || cleanService(x) === cleanService(moving.service)) : null;
     main.innerHTML = `
       <button class="back" id="reqBack">‹ Karta</button>
       <h1>${moving ? 'Przełóż wizytę' : 'Umów wizytę'}</h1>
       <p class="lead" style="margin-top:-6px">${moving ? 'Teraz: ' + esc(visitWhen(moving)) + '. Wybierz nowy dzień i porę. Obecny termin zostaje, dopóki nie potwierdzę nowego. Przełożenie jest bezpłatne najpóźniej 24 godziny przed wizytą.' : retryOf ? 'Wybierz inny dzień albo porę. Sprawdzę ją i odezwę się.' : 'Napisz, kiedy chcesz przyjść. Potwierdzę termin SMS-em, a wizyta pojawi się na Twojej karcie.'}</p>
       <form class="panel" id="reqForm" novalidate>
-        <div class="field"><label for="rService">Rytuał</label><select class="input" id="rService">${services.map((x, i) => `<option value="${i ? esc(x) : ''}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="${esc(pkVal)}"${movingPk || (!svcNow && !moving && pkOpen) ? ' selected' : ''}>${esc(pkLabel)}</option></select></div>
+        <div class="field"><label for="rService">Rytuał</label><select class="input" id="rService">${services.map((x, i) => `<option value="${i ? esc(x) : ''}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="${esc(pkVal)}"${movingPk || (!svcNow && !moving && pkOpen) ? ' selected' : ''}>${esc(pkLabel)}</option>${vouchers.length ? `<optgroup label="Mam voucher (rytuał już opłacony)">${vouchers.map((x) => `<option value="${esc(x)}"${x === svcNow ? ' selected' : ''}>${esc(x)}</option>`).join('')}</optgroup>` : ''}</select></div>
+        <div class="panel panel--gold" id="rVoucher" hidden style="padding:12px 14px;gap:8px">
+          <span class="eyebrow eyebrow--gold">Twój voucher</span>
+          <div class="chips" role="radiogroup" aria-label="Rodzaj vouchera" id="rVKinds" style="flex-wrap:wrap">
+            <button type="button" class="pick" role="radio" data-vkind="code" aria-checked="true" style="min-height:44px;padding:8px 12px;flex:1 1 45%">Mam kod</button>
+            <button type="button" class="pick" role="radio" data-vkind="paper" aria-checked="false" style="min-height:44px;padding:8px 12px;flex:1 1 45%">Papierowy</button>
+          </div>
+          <div class="field" id="rVCodeWrap"><label for="rVCode">Kod z vouchera</label><input class="input" id="rVCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="przepisz kod z vouchera" style="text-transform:uppercase"></div>
+          <span class="small" id="rVNote" style="color:var(--text-2)">Kod znajdziesz na voucherze w mailu (PDF).</span>
+        </div>
         <div class="field"><label for="rDay">Dzień</label><input class="input" id="rDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(60)}" value="${reqDay && reqDay >= Rules.dayPL(0) && reqDay <= Rules.dayPL(60) ? reqDay : Rules.dayPL(1)}">
           <div id="rClosed" role="status" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:4px"></div></div>
         <div class="field"><label for="rTime">Konkretna godzina (jeśli chcesz)</label><input class="input" id="rTime" type="time" min="08:00" max="21:00" step="900"></div>
@@ -726,6 +736,17 @@
       </form>
       <p class="small center">To jeszcze nie rezerwacja. Termin jest Twój, gdy go potwierdzę. Szybciej: <a href="tel:${esc(CFG.PHONE.replace(/\s/g, ''))}">${esc(CFG.PHONE)}</a></p>`;
     let part = 'any';
+    // voucher: kod albo papierowy (przy przełożeniu voucher zostaje przy wizycie, więc pole jest ukryte)
+    let vKind = 'code';
+    const vSync = () => {
+      $('#rVoucher').hidden = !!moving || !Rules.isVoucher($('#rService').value);
+      $('#rVKinds').querySelectorAll('[data-vkind]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.vkind === vKind)));
+      $('#rVCodeWrap').hidden = vKind !== 'code';
+      $('#rVNote').textContent = vKind === 'code' ? 'Kod znajdziesz na voucherze w mailu (PDF).' : 'Weź voucher ze sobą na wizytę.';
+    };
+    $('#rVKinds').addEventListener('click', (e) => { const b = e.target.closest('[data-vkind]'); if (!b) return; vKind = b.dataset.vkind; vSync(); });
+    $('#rService').addEventListener('change', vSync);
+    vSync();
     const presetDay = !!reqDay && $('#rDay').value === reqDay;
     $('#reqBack').addEventListener('click', () => { retryOf = null; moveOf = null; reqDay = null; go('card'); });
     $('#rParts').addEventListener('click', (e) => {
@@ -775,9 +796,19 @@
       if (!f.day) { err.textContent = 'Wybierz dzień.'; err.hidden = false; return; }
       if (isClosed(f.day)) { checkDay(); return; }
       if (f.phone.replace(/\D/g, '').length < 9) { err.textContent = 'Podaj numer telefonu, żebym mogła oddzwonić.'; err.hidden = false; return; }
+      const voucher = !moving && Rules.isVoucher(f.service) ? { code: vKind === 'code' ? Rules.voucherCode($('#rVCode').value) : null, paper: vKind === 'paper' } : null;
+      if (voucher && !voucher.paper && !voucher.code) { err.textContent = 'Przepisz kod z vouchera albo zaznacz „Papierowy”.'; err.hidden = false; return; }
       const btn = $('#rBtn'); btn.disabled = true; btn.textContent = 'Wysyłam…';
       try {
         const r = await Api.requestCreate(CardStore.get(), f);
+        if (voucher && Api.requestSetVoucher) {
+          try { await Api.requestSetVoucher(CardStore.get(), r.id, voucher.code, voucher.paper); }
+          catch (ex) {
+            // zły albo użyty kod: prośba bez vouchera nie zostaje, klientka poprawia kod
+            await Api.requestCancel(CardStore.get(), r.id).catch(() => {});
+            throw /could not find the function|schema cache/i.test(ex.message || '') ? new Error('Vouchery w aplikacji jeszcze nie działają. Zadzwoń, proszę: ' + CFG.PHONE) : ex;
+          }
+        }
         retryOf = null; moveOf = null; reqDay = null;
         await loadRequests();
         try { card = (await Api.getMyCard(CardStore.get())) || card; } catch (e2) { /* zostaje stara karta */ }
@@ -924,6 +955,7 @@
     const k = Rules.pkgKind(v);
     if (v.kind === 'booksy' && k) return k === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : ' <span class="tag">z pakietu</span>';
     return (v.kind === 'package_visit' ? ' <span class="tag">z pakietu</span>' : '')
+      + (v.kind === 'voucher' ? ' <span class="tag">z vouchera</span>' : '')
       + (v.kind === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : '')
       + (v.kind === 'birthday' ? ' <span class="tag tag--solid">urodziny −20%</span>' : v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : '');
   }
