@@ -9,7 +9,8 @@
   let searchTimer;
   let current = null;      // otwarta karta
   let currentPlan = null;  // pozycja planu dnia, z której otwarto kartę
-  let currentPlanSvc = '';  // nazwa usługi z tej pozycji planu (z Booksy rozpoznaje pakiet)
+  let currentPlanSvc = '';
+  let currentVoucher = null; // voucher wizyty otwartej z planu ({code, paper}) albo null  // nazwa usługi z tej pozycji planu (z Booksy rozpoznaje pakiet)
   let pkgPlanned = null;    // umówione wizyty otwartej karty (do pakietu)
   let currentDep = null;   // wpłacony zadatek do tej wizyty z planu (zadatek-wplacony.sql)
   let lastService = '';
@@ -31,6 +32,7 @@
     stamp: 'Pojedynczy rytuał',
     package_buy: 'Zakup pakietu',
     package_visit: 'Wizyta z pakietu',
+    voucher: 'Wizyta z vouchera',
     birthday: 'Rytuał urodzinowy −20%',
     referral: 'Pieczątka za polecenie',
     gap: 'Dodatkowa pieczątka za wolny termin',
@@ -839,7 +841,7 @@
           <span class="strong gold">${esc(when(r))}</span>
           ${r.conflict ? `<span class="small" style="color:var(--text)">${esc(r.conflict)}</span>` : ''}
           ${r.status === 'suggested' ? `<span class="small" style="color:var(--text-2)">Zaproponowałam: ${esc((r.suggestions || []).map((iso) => dateLabel(dayOf(iso)) + ' ' + hhmm(iso)).join(' · '))}</span>` : ''}
-          <span class="small" style="color:var(--text-2)">${esc(r.service || 'rytuał do ustalenia')} · ${esc(r.phone)} · wysłana ${esc(UI.fmtShort(r.created_at))}</span>
+          <span class="small" style="color:var(--text-2)">${esc(r.service || 'rytuał do ustalenia')}${voucherTag(r.voucher)} · ${esc(r.phone)} · wysłana ${esc(UI.fmtShort(r.created_at))}</span>
           ${r.message ? `<span class="small" style="color:var(--text);font-style:italic">„${esc(r.message)}”</span>` : ''}
           <div class="btn-row" style="margin-top:4px">
             <a class="btn btn--line btn--sm" href="tel:${esc(tel(r))}">Zadzwoń</a>
@@ -869,19 +871,58 @@
   }
 
   // lista rytuałów podzielona na sekcje (CFG.SERVICE_GROUPS), jak w Wolnym Okienku
-  function serviceOptions(sel) {
+  function serviceOptions(sel, withVouchers) {
     const opt = (x) => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`;
+    const vouchers = withVouchers && (CFG.VOUCHERS || []).length ? `<optgroup label="Vouchery (już opłacone)">${CFG.VOUCHERS.map(opt).join('')}</optgroup>` : '';
     const groups = (CFG.SERVICE_GROUPS || []).map((g) => ({ title: g.title, items: g.items.filter((x) => CFG.SERVICES.includes(x)) }));
     const used = new Set(groups.flatMap((g) => g.items));
     const rest = CFG.SERVICES.filter((x) => !used.has(x));
-    if (!groups.length) return rest.map(opt).join('');
+    if (!groups.length) return rest.map(opt).join('') + vouchers;
     if (rest.length) groups.push({ title: 'Pozostałe', items: rest });
-    return groups.filter((g) => g.items.length).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map(opt).join('')}</optgroup>`).join('');
+    return groups.filter((g) => g.items.length).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map(opt).join('')}</optgroup>`).join('') + vouchers;
   }
+
+  // ---------- voucher przy wizycie: kod (elektroniczny) albo papierowy ----------
+  // pole pokazuje się po wybraniu rytuału z sekcji „Vouchery”; v = obecny voucher wizyty ({code, paper}) albo null
+  function voucherBox(id, v) {
+    const paper = !!(v && v.paper);
+    return `<div class="panel panel--gold" id="${id}" hidden style="padding:12px 14px;gap:8px">
+      <span class="eyebrow eyebrow--gold">Voucher · rytuał już opłacony</span>
+      <div class="chips" role="radiogroup" aria-label="Rodzaj vouchera" style="flex-wrap:wrap">
+        <button type="button" class="pick" role="radio" data-vkind="code" aria-checked="${!paper}" style="min-height:44px;padding:8px 12px;flex:1 1 45%">Elektroniczny (kod)</button>
+        <button type="button" class="pick" role="radio" data-vkind="paper" aria-checked="${paper}" style="min-height:44px;padding:8px 12px;flex:1 1 45%">Papierowy</button>
+      </div>
+      <div class="field" data-vcode-wrap ${paper ? 'hidden' : ''}><label for="${id}Code">Kod z vouchera</label><input class="input" id="${id}Code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="np. TC-7KX29Q" value="${esc((v && v.code) || '')}" style="text-transform:uppercase"></div>
+      <span class="small" data-vpaper-note ${paper ? '' : 'hidden'} style="color:var(--text-2)">Bez kodu. Sprawdź voucher na swojej liście i wykreśl go po wizycie.</span>
+      <span class="small" data-vcode-note ${paper ? 'hidden' : ''} style="color:var(--text-2)">Aplikacja nie pozwoli użyć tego samego kodu drugi raz.</span>
+    </div>`;
+  }
+  // podpina pole vouchera pod listę rytuałów; zwraca funkcję z wyborem: null (nie voucher) albo {code, paper}
+  function bindVoucherBox(id, svcSel, svcGet) {
+    const box = $('#' + id), sel = $(svcSel), svc = svcGet || (() => sel.value);
+    let kind = box.querySelector('[data-vkind="paper"]').getAttribute('aria-checked') === 'true' ? 'paper' : 'code';
+    const sync = () => {
+      box.hidden = !Rules.isVoucher(svc());
+      box.querySelectorAll('[data-vkind]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.vkind === kind)));
+      box.querySelector('[data-vcode-wrap]').hidden = kind !== 'code';
+      box.querySelector('[data-vcode-note]').hidden = kind !== 'code';
+      box.querySelector('[data-vpaper-note]').hidden = kind !== 'paper';
+    };
+    box.addEventListener('click', (e) => { const b = e.target.closest('[data-vkind]'); if (!b) return; kind = b.dataset.vkind; sync(); if (kind === 'code') $('#' + id + 'Code').focus(); });
+    sel.addEventListener('change', sync);
+    sync();
+    return () => {
+      if (!Rules.isVoucher(svc())) return null;
+      const code = Rules.voucherCode($('#' + id + 'Code').value);
+      if (kind === 'code' && !code) throw new Error('Wpisz kod z vouchera albo zaznacz „Papierowy”.');
+      return kind === 'paper' ? { code: null, paper: true } : { code, paper: false };
+    };
+  }
+  const voucherTag = (v) => !v ? '' : ' <span class="tag tag--solid">' + (v.paper ? 'voucher papierowy' : 'voucher ' + esc(v.code)) + '</span>';
 
   // potwierdzenie: dzień i godzina trafiają do planu dnia, klientka dostaje powiadomienie
   function openConfirm(r) {
-    const services = serviceOptions(r.service);
+    const services = serviceOptions(r.service, true);
     openSheet(`${bar('Potwierdź termin')}
       <p class="lead" style="margin-top:-8px">${esc(r.name)} prosi o: ${esc(dateLabel(r.pref_day))}, ${esc(r.pref_time ? 'ok. ' + r.pref_time : PART[r.pref_part])}.</p>
       <form class="panel" id="okForm">
@@ -890,6 +931,7 @@
           <div class="field"><label for="okTime">Godzina</label><input class="input" id="okTime" type="time" step="900" value="${esc(r.pref_time || '')}" required></div>
         </div>
         <div class="field"><label for="okSvc">Rytuał</label><select class="input" id="okSvc"><option value="">${esc(r.service || 'do ustalenia')}</option>${services}</select></div>
+        ${r.voucher ? `<p class="small gold" style="margin:0">Voucher od klientki: ${r.voucher.paper ? 'papierowy (sprawdź na swojej liście)' : 'kod ' + esc(r.voucher.code)}. Po potwierdzeniu będzie przy wizycie w planie.</p>` : Rules.isVoucher(r.service) ? '<p class="small gold" style="margin:0">Klientka wybrała voucher, ale nie podała kodu. Dopytaj o niego, a kod wpiszesz w planie („Przesuń lub usuń wizytę”).</p>' : ''}
         <p class="error" id="okWarn" role="status" hidden style="margin:0"></p>
         <p class="small" style="margin:0">Wizyta wejdzie do planu dnia, a klientka zobaczy ją na karcie i dostanie powiadomienie oraz SMS.${r.move_from ? ' Stary termin zniknie z planu.' : ''} <b>Wpisz ten termin także w Booksy</b>${r.move_from ? ' (i usuń tam stary)' : ''}, żeby nikt inny go nie zarezerwował.</p>
         <p class="error" id="okErr" role="alert" hidden></p>
@@ -1062,12 +1104,14 @@
     let breaks = null; // przerwy po wizytach (skracanie-przerwy.sql); null = baza jeszcze bez tego pliku
     let sources = null; // wizyty z Wolnego Okienka (pelny-most.sql); null = baza jeszcze bez tego pliku
     let woDone = null; // odbyte w Wolnym Okienku bez pieczątki (pelny-most-2.sql)
+    let vouchers = null; // vouchery wizyt (vouchery-wizyty.sql); null = baza jeszcze bez tego pliku
     try {
       const [from, to] = day < 2 ? [Rules.dayPL(day), Rules.dayPL(day)] : [Rules.dayPL(2), Rules.dayPL(PLAN_AHEAD)];
       [plan, deps, breaks, sources] = await Promise.all([day < 2 ? Api.planList(from) : Api.planRange(from, to),
         Api.depositsPlan ? Api.depositsPlan(from, to).catch(() => []) : [],
         Api.planBreaks ? Api.planBreaks(from, to).catch(() => null) : null,
-        Api.planSources ? Api.planSources(from, to).catch(() => null) : null]);
+        Api.planSources ? Api.planSources(from, to).catch(() => null) : null,
+        Api.planVouchers ? Api.planVouchers(from, to).catch(() => null) : null]).then((r) => { vouchers = r[4]; return r.slice(0, 4); });
       woDone = Api.planWoDone ? await Api.planWoDone().catch(() => null) : null;
     } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
     if (day !== planDay) return; // w międzyczasie wybrano inny dzień
@@ -1077,6 +1121,7 @@
       const src = p.booking_id && sources ? sources[String(p.id)] : null;
       p.wo = src === 'wo';
       p.editable = !p.booking_id || src === 'wo' || src === 'booksy';
+      p.voucher = vouchers ? vouchers[String(p.id)] || null : null;
     });
     const depOf = (p) => (deps || []).find((d) => String(d.plan_id) === String(p.id));
     // przerwa po wizycie z godziną: { min, short } albo null (bez godziny, zapisana albo baza bez skracanie-przerwy.sql)
@@ -1102,7 +1147,8 @@
       const tags = (p.booking_id ? ' <span class="tag">' + (p.wo ? 'Wolne Okienko' : 'Booksy') + '</span>' : '') + (p.conflict ? ' <span class="tag">kolizja</span>' : '') +
         (!day && p.bday_today && p.birthday_used_year !== Rules.todayPL().y ? ' <span class="tag tag--solid">urodziny</span>' : '') +
         (refWelcome.has(p.card_id) && !done ? ' <span class="tag tag--solid">z polecenia −10%</span>' : '') +
-        (depOf(p) ? ' <span class="tag tag--solid">zadatek ' + esc(zl(depOf(p).amount)) + '</span>' : '');
+        (depOf(p) ? ' <span class="tag tag--solid">zadatek ' + esc(zl(depOf(p).amount)) + '</span>' : '') +
+        (p.voucher ? voucherTag(p.voucher) : Rules.isVoucher(p.service) && !done ? ' <span class="tag">voucher bez kodu</span>' : '');
       const meta = (p.start_at ? hhmm(p.start_at) + ' · ' : done || p.booking_id ? '' : 'bez godziny · ') + (p.service || 'rytuał') + ' · ' +
         (!p.card_id ? 'bez karty, przypisz w Integracjach' : done ? (MODE_LABEL[p.status] || p.status) : p.stamps + '/10' + (p.stamps === 4 ? (day ? ' · −15%' : ' · teraz −15%') : p.stamps === 9 ? (day ? ' · −30%' : ' · teraz −30%') : ''));
       const target = p.card_id ? `data-open="${esc(p.card_id)}" data-plan="${day ? '' : esc(p.id)}"` : 'data-integr="1"';
@@ -1325,7 +1371,8 @@
           <div class="field"><label for="paTime">Godzina</label><input class="input" id="paTime" type="time" step="900" style="min-width:0;width:100%"></div>
         </div>
         <span class="small" id="paWhen" style="margin-top:-4px"></span>
-        <div class="field"><label for="paSvc">Rytuał</label><select class="input" id="paSvc"><option value="">— wybierz (opcjonalnie) —</option>${svcOptions(service)}</select></div>
+        <div class="field"><label for="paSvc">Rytuał</label><select class="input" id="paSvc"><option value="">— wybierz (opcjonalnie) —</option>${serviceOptions(service, true)}</select></div>
+        ${voucherBox('paV', null)}
         <p class="error" id="paWarn" role="status" hidden style="margin:0"></p>
         <p class="error" id="paErr" role="alert" hidden></p>
         <button class="btn btn--gold" type="submit" id="paSave">Dodaj do planu</button>
@@ -1343,14 +1390,18 @@
     [t, d].forEach((el) => { el.addEventListener('input', label); el.addEventListener('change', label); });
     label();
     timeWarn(() => d.value, '#paTime', '#paSvc', '#paWarn', null, ['#paDay'], c.id);
+    const voucherOf = bindVoucherBox('paV', '#paSvc');
     $('#paForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('#paErr');
+      let v;
+      try { v = voucherOf(); } catch (ex) { err.textContent = ex.message; err.hidden = false; return; }
       if (!d.value || d.value < Rules.dayPL(0) || d.value > Rules.dayPL(PLAN_AHEAD)) { err.textContent = 'Wybierz dzień od dziś do ' + PLAN_AHEAD + ' dni naprzód.'; err.hidden = false; return; }
       const btn = $('#paSave'); btn.disabled = true;
       try {
-        await Api.planAdd(c.id, $('#paSvc').value, d.value, t.value);
-        const msg = 'Dodano do planu: ' + whenName(d.value) + (t.value ? ', ' + t.value : '') + '.';
+        if (v) await Api.planAddVoucher(c.id, $('#paSvc').value, d.value, t.value, v.code, v.paper);
+        else await Api.planAdd(c.id, $('#paSvc').value, d.value, t.value);
+        const msg = 'Dodano do planu: ' + whenName(d.value) + (t.value ? ', ' + t.value : '') + (v ? (v.paper ? ' · voucher papierowy' : ' · voucher ' + v.code) : '') + '.';
         if (fromCard) renderCard(); else closeSheet();
         toast(msg);
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
@@ -1361,7 +1412,7 @@
   function openPlanEdit(p) {
     if (!p) return;
     const cur = p.start_at ? new Date(p.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : '';
-    const hasSvc = p.service && CFG.SERVICES.indexOf(p.service) >= 0;
+    const hasSvc = p.service && (CFG.SERVICES.indexOf(p.service) >= 0 || (CFG.VOUCHERS || []).indexOf(p.service) >= 0);
     openSheet(`${bar('Zmień wizytę')}
       <p class="lead" style="margin-top:-8px">${esc(p.name)}</p>
       <p class="small" style="margin:-10px 0 4px">Teraz: ${esc(whenName(p.day))}${cur ? ', ' + esc(cur) : ', bez godziny'}${p.service ? ' · ' + esc(p.service) : ''}</p>
@@ -1370,7 +1421,8 @@
           <div class="field"><label for="peDay">Dzień</label><input class="input" id="peDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(PLAN_AHEAD)}" value="${esc(p.day)}" style="min-width:0;width:100%"></div>
           <div class="field"><label for="peTime">Godzina</label><input class="input" id="peTime" type="time" step="900" value="${esc(cur)}" style="min-width:0;width:100%"></div>
         </div>
-        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${svcOptions(p.service)}</select></div>
+        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${serviceOptions(p.service, true)}</select></div>
+        ${voucherBox('peV', p.voucher)}
         <p class="error" id="peWarn" role="status" hidden style="margin:0"></p>
         ${p.card_id ? '<label class="check"><input type="checkbox" id="peSms"> <span>Powiadom klientkę o nowym terminie (SMS i powiadomienie w aplikacji)</span></label>' : ''}
         <p class="small" style="margin:0">Bez zaznaczenia klientka nic nie dostanie. Zwolnione okienko nie idzie samo do innych klientek; zobaczysz je w „Wolne godziny”. Zmiana sama trafi do Wolnego Okienka, a stamtąd do Booksy.</p>
@@ -1390,15 +1442,26 @@
     label();
     timeWarn(() => d.value, '#peTime', '#peSvc', '#peWarn', p.name, ['#peDay'], p.card_id);
     $('#peDel').addEventListener('click', () => openPlanCancel(p));
+    // lista bez zmiany (pusta wartość) zostawia obecny rytuał, więc pole vouchera patrzy wtedy na niego
+    const svcNow = () => $('#peSvc').value || p.service || '';
+    const voucherOf = bindVoucherBox('peV', '#peSvc', svcNow);
     $('#peForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = $('#peErr');
+      let v;
+      try { v = voucherOf(); } catch (ex) { err.textContent = ex.message; err.hidden = false; return; }
       if (!d.value || d.value < Rules.dayPL(0) || d.value > Rules.dayPL(PLAN_AHEAD)) { err.textContent = 'Wybierz dzień od dziś do ' + PLAN_AHEAD + ' dni naprzód.'; err.hidden = false; return; }
       if (p.booking_id && !t.value) { err.textContent = 'Wizyta z Booksy albo z Wolnego Okienka musi mieć godzinę.'; err.hidden = false; return; }
       const sms = !!($('#peSms') && $('#peSms').checked);
       const btn = $('#peSave'); btn.disabled = true;
       try {
         const r = await Api.planMove(p, d.value, t.value, $('#peSvc').value, sms);
+        // voucher: zapis kodu albo „papierowy”; zmiana na zwykły rytuał usuwa voucher z wizyty
+        const vChanged = v ? !p.voucher || p.voucher.paper !== v.paper || (p.voucher.code || '') !== (v.code || '') : !!p.voucher;
+        if (vChanged && Api.planSetVoucher) {
+          try { await Api.planSetVoucher(p.id, v ? v.code : null, v ? v.paper : false); }
+          catch (ex) { err.textContent = 'Termin zapisany, ale voucher nie: ' + ex.message; err.hidden = false; btn.disabled = false; loadPlan(); return; }
+        }
         closeSheet();
         toast('Wizyta: ' + whenName(d.value) + (t.value ? ', ' + t.value : ', bez godziny') + '.' + (sms ? (r && r.sms ? ' Klientka dostanie SMS.' : ' Brak numeru telefonu, SMS nie poszedł.') : ''));
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
@@ -1496,12 +1559,14 @@
     currentPlanSvc = '';
     pkgPlanned = null;
     currentDep = null;
+    currentVoucher = null;
     if (currentPlan) {
       try {
         const plan = await Api.planList();
         const p = plan.find((x) => String(x.id) === String(currentPlan));
         if (p && p.service) { lastService = p.service; currentPlanSvc = p.service; }
         if (p && p.status !== 'planned') currentPlan = null;
+        if (p && Rules.isVoucher(p.service) && Api.planVoucher) currentVoucher = await Api.planVoucher(p.id).catch(() => null);
         if (p && Api.depositsPlan) currentDep = ((await Api.depositsPlan(Rules.dayPL(0), Rules.dayPL(0)).catch(() => [])) || []).find((d) => String(d.plan_id) === String(p.id)) || null;
       } catch (e) { /* bez planu */ }
     }
@@ -1520,7 +1585,9 @@
     const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
     const autoMode = auto ? (auto.type === 'buy' ? 'package_buy' : 'package_visit') : 'stamp';
     const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
-    const services = serviceOptions(lastService);
+    const services = serviceOptions(lastService, true);
+    // wizyta z vouchera: pieczątka albo bez, decyduje studio (oba przyciski równorzędne)
+    const vPlan = currentPlan && Rules.isVoucher(currentPlanSvc);
     openSheet(`
       ${bar(c.name)}
       <div id="cardTags" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:-8px">
@@ -1542,6 +1609,10 @@
           ${auto ? `<p class="small" style="margin:0;color:var(--text-2)">W Booksy ta wizyta to „${esc(currentPlanSvc)}”, czyli <span class="gold">${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}</span>. Kliknij złoty przycisk poniżej.</p>` : ''}
           <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
           <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
+        <div id="vVisit" style="display:flex;flex-direction:column;gap:8px" ${vPlan || Rules.isVoucher(lastService) ? '' : 'hidden'}>
+          <p class="small" style="margin:0;color:var(--text-2)">Wizyta z vouchera${vPlan && currentVoucher ? (currentVoucher.paper ? ' <span class="gold">papierowego</span> (wykreśl go ze swojej listy)' : ' · kod <span class="gold">' + esc(currentVoucher.code) + '</span>') : ''}. Rytuał jest opłacony. Pieczątka: Twoja decyzja. Z pieczątką kliknij „Pojedynczy rytuał · +1 pieczątka”.</p>
+          <button class="btn btn--line" data-mode="voucher">Wizyta z vouchera · bez pieczątki</button>
+        </div>
         <button class="btn ${mcls('package_visit', 'btn--ghost')}" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
         ${c.stamps > 0 ? '<button class="linkbtn" id="undoBtn" style="align-self:center">Cofnij ostatnią pieczątkę</button>' : ''}
       </section>
@@ -1586,11 +1657,12 @@
       </section>
       <section style="display:flex;flex-direction:column;gap:10px">
         <span class="eyebrow">Historia wizyt (odbyte)</span>
-        <div class="panel panel--tight">${(c.visits || []).length ? c.visits.map((v) => `<div class="list-row"><span>${esc(MODE_LABEL[v.kind])}${v.service ? ' · ' + esc(v.service) : ''}${v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : ''}${v.kind === 'package_visit' || v.kind === 'birthday' || v.kind === 'booksy' ? ' <span class="tag">bez pieczątki</span>' : ''}</span><span>${UI.fmtShort(v.created_at)}</span></div>`).join('') : '<p class="small" style="padding:12px 0;margin:0">Brak wizyt.</p>'}</div>
+        <div class="panel panel--tight">${(c.visits || []).length ? c.visits.map((v) => `<div class="list-row"><span>${esc(MODE_LABEL[v.kind])}${v.service ? ' · ' + esc(v.service) : ''}${v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : ''}${v.kind === 'package_visit' || v.kind === 'voucher' || v.kind === 'birthday' || v.kind === 'booksy' ? ' <span class="tag">bez pieczątki</span>' : ''}</span><span>${UI.fmtShort(v.created_at)}</span></div>`).join('') : '<p class="small" style="padding:12px 0;margin:0">Brak wizyt.</p>'}</div>
       </section>
       <button class="btn btn--danger btn--sm" id="delBtn" style="align-self:center">Usuń kartę</button>`);
 
     const svc = () => { const el = $('#svc'); return el ? el.value : ''; };
+    if ($('#svc')) $('#svc').addEventListener('change', () => { $('#vVisit').hidden = !(vPlan || Rules.isVoucher(svc())); });
     sheetIn.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => record(b.dataset.mode, svc(), b)));
     on('#newCardBtn', async () => { try { current = await Api.startNewCard(c.id); toast('Nowa karta: ' + c.name + '. Teraz zapisz dzisiejszą wizytę.'); renderCard(); } catch (e) { fail(e); } });
     on('#undoBtn', async () => {
@@ -1773,17 +1845,18 @@
       if (mode === 'package_buy' && auto && auto.size && Api.setPackageSize) await Api.setPackageSize(c.id, auto.size).catch(() => {});
       pkgPlanned = null;
       current = (await Api.getCard(c.id).catch(() => null)) || current; // pieczątki za polecenie dopisuje baza
-      if (mode !== 'package_visit') Api.notifyStamp(c.id, current.stamps).catch(() => {});
+      if (mode !== 'package_visit' && mode !== 'voucher') Api.notifyStamp(c.id, current.stamps).catch(() => {});
       if (service) lastService = service;
       currentPlan = null;
       currentPlanSvc = '';
       const first = c.name.split(' ')[0];
       if (mode === 'package_visit') toast('Zapisano wizytę z pakietu (bez pieczątki).');
+      else if (mode === 'voucher') toast('Zapisano wizytę z vouchera (bez pieczątki).');
       else if (mode === 'stamp' && c.ref_welcome && n !== 5 && n !== 10) toast('Pierwszy rytuał z polecenia ' + first + ': nalicz rabat −10%.', 'reward');
       else if (n === 5) toast('5. rytuał ' + first + ': nalicz rabat −15%.', 'reward');
       else if (n === 10) toast('10. rytuał ' + first + ': nalicz rabat −30%.', 'reward');
       else toast('Dodano pieczątkę: ' + c.name + ' (' + n + '/10).');
-      renderCard(mode === 'package_visit' ? null : n);
+      renderCard(mode === 'package_visit' || mode === 'voucher' ? null : n);
       if (c.referred_by_name && !appVisits(c).length) refReward(c);
     } catch (e) { btn.disabled = false; fail(e); }
   }
@@ -1811,7 +1884,7 @@
           </button></div>`).join('') + '</div>' : '<p class="small" style="margin:0">Nie znalazłam takiej karty.</p>';
         box.querySelectorAll('[data-refpick]').forEach((b) => b.addEventListener('click', async () => {
           const r = list.find((x) => x.id === b.dataset.refpick);
-          const visited = (c.visits || []).some((v) => ['stamp', 'package_buy', 'package_visit', 'birthday'].includes(v.kind));
+          const visited = (c.visits || []).some((v) => ['stamp', 'package_buy', 'package_visit', 'voucher', 'birthday'].includes(v.kind));
           const msg = c.name + ' przyszła z polecenia: ' + r.name + '?' + (visited
             ? ' Pierwsza wizyta już była, więc ' + r.name.split(/\s+/)[0] + ' dostanie pieczątkę za polecenie od razu.'
             : ' Pierwszy pojedynczy rytuał dostanie −10%, a ' + r.name.split(/\s+/)[0] + ' pieczątkę po tej wizycie.');
