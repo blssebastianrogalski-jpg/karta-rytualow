@@ -24,15 +24,18 @@ Deno.serve(async (req) => {
   });
   if ((await staffRes.json()) !== true) return json({ error: "Forbidden" }, 403);
 
-  const { card_id, stamps } = await req.json();
+  const { card_id, stamps, reason } = await req.json();
   if (!card_id || typeof stamps !== "number") return json({ error: "Bad request" }, 400);
 
-  const title = "Dodano pieczątkę";
+  // reason "thanks": pieczątka-niespodzianka (np. po opinii). Tekst celowo neutralny,
+  // bez słowa o opinii, w pierwszej osobie (studio prowadzi jedna osoba).
+  const thanks = reason === "thanks";
+  const title = thanks ? "Dodałam Ci pieczątkę" : "Dodano pieczątkę";
   const body = stamps >= 10
-    ? "Karta pełna (10/10). Dziękuję za wizyty!"
+    ? (thanks ? "Dziękuję, że jesteś ze mną. Karta pełna (10/10)!" : "Karta pełna (10/10). Dziękuję za wizyty!")
     : stamps === 5
-      ? "Masz 5/10 pieczątek. Piąty rytuał z rabatem −15%."
-      : `Masz ${stamps}/10 pieczątek.`;
+      ? (thanks ? "Dziękuję, że jesteś ze mną. Masz 5/10 pieczątek, piąty rytuał z rabatem −15%." : "Masz 5/10 pieczątek. Piąty rytuał z rabatem −15%.")
+      : thanks ? `Dziękuję, że jesteś ze mną. Masz ${stamps}/10 pieczątek.` : `Masz ${stamps}/10 pieczątek.`;
 
   webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT")!, Deno.env.get("VAPID_PUBLIC_KEY")!, Deno.env.get("VAPID_PRIVATE_KEY")!);
 

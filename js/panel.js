@@ -1704,7 +1704,7 @@
     const revDone = $('#reviewDone');
     Api.reviewDone(c.id).then((ok) => { revDone.checked = !!ok; $('#reviewRow').hidden = false; $('#reviewQuietRow').hidden = !!ok; }).catch(() => {});
     revDone.addEventListener('change', async () => {
-      try { await Api.setReviewDone(c.id, revDone.checked); toast(revDone.checked ? 'Zapisano: opinia wystawiona.' : 'Prośby o opinię znów włączone.'); if (revDone.checked) { const fresh = await Api.getCard(c.id).catch(() => null); if (fresh && fresh.stamps !== c.stamps) { current = fresh; const quiet = $('#reviewQuiet') && $('#reviewQuiet').checked; if (!quiet) Api.notifyStamp(c.id, fresh.stamps).catch(() => {}); toast('Dopisano pieczątkę za opinię: ' + c.name + ' (' + fresh.stamps + '/10)' + (quiet ? ', bez powiadomienia.' : '.')); renderCard(); } } }
+      try { await Api.setReviewDone(c.id, revDone.checked); toast(revDone.checked ? 'Zapisano: opinia wystawiona.' : 'Prośby o opinię znów włączone.'); if (revDone.checked) { const fresh = await Api.getCard(c.id).catch(() => null); if (fresh && fresh.stamps !== c.stamps) { current = fresh; const quiet = $('#reviewQuiet') && $('#reviewQuiet').checked; if (!quiet) Api.notifyStamp(c.id, fresh.stamps, 'thanks').catch(() => {}); toast('Dopisano pieczątkę za opinię: ' + c.name + ' (' + fresh.stamps + '/10)' + (quiet ? ', bez powiadomienia.' : '.')); renderCard(); } } }
       catch (e) { revDone.checked = !revDone.checked; fail(e); }
     });
   }
