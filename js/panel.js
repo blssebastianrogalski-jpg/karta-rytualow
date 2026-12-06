@@ -1152,7 +1152,7 @@
       const meta = (p.start_at ? hhmm(p.start_at) + ' · ' : done || p.booking_id ? '' : 'bez godziny · ') + (p.service || 'rytuał') + ' · ' +
         (!p.card_id ? 'bez karty, przypisz w Integracjach' : done ? (MODE_LABEL[p.status] || p.status) : p.stamps + '/10' + (p.stamps === 4 ? (day ? ' · −15%' : ' · teraz −15%') : p.stamps === 9 ? (day ? ' · −30%' : ' · teraz −30%') : ''));
       const target = p.card_id ? `data-open="${esc(p.card_id)}" data-plan="${day ? '' : esc(p.id)}"` : 'data-integr="1"';
-      const editBtn = `<button class="linkbtn" data-plan-edit="${esc(p.id)}" style="text-align:left;min-height:34px;padding:0 6px 4px 0;font-size:13.5px">${!p.editable ? 'Usuń z planu' : p.start_at ? 'Przesuń lub usuń wizytę' : 'Ustaw godzinę, przesuń lub usuń'}</button>`;
+      const editBtn = `<button class="linkbtn" data-plan-edit="${esc(p.id)}" style="text-align:left;min-height:34px;padding:0 6px 4px 0;font-size:13.5px">${p.editable ? 'Edytuj wizytę' : 'Usuń z planu'}</button>`;
       const brk = breakOf(p);
       const breakBtn = brk === null ? '' : `<button class="linkbtn" data-plan-break="${esc(p.id)}" style="text-align:left;min-height:34px;padding:0 6px 4px 0;font-size:13.5px">${brk.short ? 'Przerwa po: ' + brk.min + ' min (skrócona)' : 'Skróć przerwę po (' + brk.min + ' min)'}</button>`;
       const timeLink = done ? '' : `<div style="flex-basis:100%;display:flex;flex-wrap:wrap;column-gap:16px;padding-left:58px">${editBtn}${breakBtn}</div>`;
@@ -1412,7 +1412,10 @@
   function openPlanEdit(p) {
     if (!p) return;
     const cur = p.start_at ? new Date(p.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : '';
-    const hasSvc = p.service && (CFG.SERVICES.indexOf(p.service) >= 0 || (CFG.VOUCHERS || []).indexOf(p.service) >= 0);
+    const packages = CFG.PACKAGE_VISIT_SERVICES || [];
+    const hasSvc = p.service && [...CFG.SERVICES, ...(CFG.VOUCHERS || []), ...packages].includes(p.service);
+    const packageOptions = packages.length ? `<optgroup label="Wizyty z pakietu">${packages.map((name) =>
+      `<option${name === p.service ? ' selected' : ''}>${esc(name)}</option>`).join('')}</optgroup>` : '';
     openSheet(`${bar('Zmień wizytę')}
       <p class="lead" style="margin-top:-8px">${esc(p.name)}</p>
       <p class="small" style="margin:-10px 0 4px">Teraz: ${esc(whenName(p.day))}${cur ? ', ' + esc(cur) : ', bez godziny'}${p.service ? ' · ' + esc(p.service) : ''}</p>
@@ -1421,7 +1424,7 @@
           <div class="field"><label for="peDay">Dzień</label><input class="input" id="peDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(PLAN_AHEAD)}" value="${esc(p.day)}" style="min-width:0;width:100%"></div>
           <div class="field"><label for="peTime">Godzina</label><input class="input" id="peTime" type="time" step="900" value="${esc(cur)}" style="min-width:0;width:100%"></div>
         </div>
-        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${serviceOptions(p.service, true)}</select></div>
+        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${packageOptions}${serviceOptions(p.service, true)}</select></div>
         ${voucherBox('peV', p.voucher)}
         <p class="error" id="peWarn" role="status" hidden style="margin:0"></p>
         ${p.card_id ? '<label class="check"><input type="checkbox" id="peSms"> <span>Powiadom klientkę o nowym terminie (SMS i powiadomienie w aplikacji)</span></label>' : ''}

@@ -61,6 +61,8 @@ window.APP_CONFIG = {
     'Voucher Ciepło, które otula (masaż gorącą świecą)',
     'Voucher Odprężający masaż głowy, szyi i obręczy'
   ],
+  // Nazwy usług pakietowych używane przez most z Wolnym Okienkiem.
+  PACKAGE_VISIT_SERVICES: ['Wizyty PAKIETOWE Kobido UP- Rytuał Naturalnego Blasku'],
   // Sekcje list rytuałów w panelu (jak w Wolnym Okienku). Rytuał spoza sekcji trafia do „Pozostałe”.
   SERVICE_GROUPS: [
     { title: 'Twarz i naturalny lifting', items: ['Kobido UP®', 'Master Kobido UP®', 'SEIKAO®', 'Ukojenie Dla Żuchwy i Twarzy'] },
