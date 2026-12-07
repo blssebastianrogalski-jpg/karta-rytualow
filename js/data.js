@@ -58,10 +58,13 @@
   // a historia z Booksy (kind 'booksy') jest rozpoznawana po nazwie usługi. Pieczątek to nie zmienia.
   Rules.pkgKind = function (v) {
     if (!v) return null;
+    if (v.package_kind_override) return v.package_kind_override === 'ordinary' ? null : v.package_kind_override;
     if (v.kind === 'package_buy' || v.kind === 'package_visit') return v.kind;
     if (v.kind === 'booksy') { const r = Rules.pkgFromService(v.service); return r ? (r.type === 'buy' ? 'package_buy' : 'package_visit') : null; }
     return null;
   };
+  Rules.canCorrectVisitPackage = (v) => ['booksy', 'stamp', 'package_visit'].includes(v.kind)
+    || (v.kind === 'package_buy' && !/\d+\s*wizyt/i.test(v.service || ''));
 
   // Pakiety z historii wizyt (od najnowszego). Zakup w sklepie ma liczbę w nazwie („5 wizyt”) i nie jest rytuałem.
   // Zakup zapisany w panelu przy wizycie („Zakup pakietu”) to już pierwszy rytuał z pakietu, tak samo wizyta z Booksy „… 3 wizyty”.
@@ -78,13 +81,15 @@
       const kind = Rules.pkgKind(v);
       if (kind === 'package_buy') {
         // TRANSFORMACJA ze sklepu = dwa wiersze naraz (2 pieczątki), to wciąż jeden pakiet
-        if (v.kind === 'package_buy' && cur && cur.boughtAt && cur.service === (v.service || '') && t - new Date(cur.boughtAt).getTime() < 10 * 60e3) {
+        const manualStart = v.package_kind_override === 'package_buy';
+        if (!manualStart && v.kind === 'package_buy' && cur && !cur.manualStart && cur.boughtAt && cur.service === (v.service || '') && t - new Date(cur.boughtAt).getTime() < 10 * 60e3) {
           if (v.package_size) cur.size = v.package_size;
           continue;
         }
         const m = String(v.service || '').match(/(\d+)\s*wizyt/i);
-        const fromShop = v.kind === 'package_buy' && !!m;
-        cur = { service: v.service || '', boughtAt: v.created_at, size: v.package_size || (m ? +m[1] : null), fromShop, fromBooksy: v.kind === 'booksy', used: [], planned: [] };
+        const fromShop = !manualStart && v.kind === 'package_buy' && !!m;
+        const size = manualStart ? v.package_size_override : v.package_size || (m ? +m[1] : null);
+        cur = { service: v.service || '', boughtAt: v.created_at, size, fromShop, fromBooksy: v.kind === 'booksy' && !manualStart, manualStart, used: [], planned: [] };
         if (!fromShop) cur.used.push({ at: v.created_at, service: v.service || '' });
         out.push(cur);
       } else {
@@ -223,7 +228,7 @@
         id: uid(), code: rnd(6, alphabet), token: rnd(36, '0123456789abcdef'), name, phone,
         bday_day: d, bday_month: m, stamps, cards_completed: 0, birthday_used_year: null, source, note: null,
         created_at: daysAgo(120),
-        visits: services.map((s, i) => ({ kind: 'stamp', service: s, discount: Rules.discountFor(stamps - i), created_at: daysAgo(14 + i * 21) }))
+        visits: services.map((s, i) => ({ id: uid(), kind: 'stamp', service: s, discount: Rules.discountFor(stamps - i), created_at: daysAgo(14 + i * 21) }))
       });
       const db = {
         cards: [
@@ -420,6 +425,18 @@
       savePushSubscription: async () => null,
       myVisits: (token) => run(() => { const c = load().cards.find((x) => x.token === token); return c ? JSON.parse(JSON.stringify(c.visits || [])) : []; }),
       cardVisits: (id) => run(() => { guard(); const c = load().cards.find((x) => x.id === id); return c ? JSON.parse(JSON.stringify(c.visits || [])) : []; }),
+      correctVisitPackage: (id, visitId, kind, size) => run(() => {
+        guard();
+        const db = load();
+        const card = db.cards.find((c) => c.id === id);
+        const visit = card && card.visits.find((v) => String(v.id) === String(visitId));
+        if (!visit || !Rules.canCorrectVisitPackage(visit)) throw new Error('Tej wizyty nie można poprawić na tej karcie.');
+        if (kind === 'package_buy' && (!Number.isInteger(size) || size < 2 || size > 50)) throw new Error('Podaj liczbę rytuałów od 2 do 50.');
+        visit.package_kind_override = kind;
+        visit.package_size_override = kind === 'package_buy' ? size : null;
+        save(db);
+        return card.visits;
+      }),
       myPlanned: (token) => run(() => { const db = load(); const c = db.cards.find((x) => x.token === token); const t = Rules.dayPL(0); return c ? (db.plan || []).filter((p) => p.card_id === c.id && p.status === 'planned' && p.day >= t) : []; }),
       cardPlanned: (id) => run(() => { guard(); const t = Rules.dayPL(0); return (load().plan || []).filter((p) => p.card_id === id && p.status === 'planned' && p.day >= t); }),
       setPackageSize: (id, n) => run(() => { guard();
@@ -1234,6 +1251,7 @@
       myPlanned: (token) => rpc('my_planned', { p_token: token }),
       cardPlanned: (id) => rpc('card_planned', { p_id: id }),
       cardVisits: (id) => rpc('card_visits', { p_id: id }),
+      correctVisitPackage: (id, visitId, kind, size) => rpc('correct_visit_package', { p_card: id, p_visit: visitId, p_kind: kind, p_size: size }),
       setPackageSize: (id, n) => rpc('set_package_size', { p_id: id, p_size: n }),
       myConsent: (token) => rpc('my_consent', { p_token: token }),
       setMyConsent: (token, ok) => rpc('set_my_consent', { p_token: token, p_ok: !!ok }),
