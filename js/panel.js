@@ -124,7 +124,7 @@
           <input class="input" id="planDate" type="date" min="${Rules.dayPL(2)}" max="${Rules.dayPL(PLAN_AHEAD)}" value="${planMoreDay || Rules.dayPL(2)}" style="background:var(--surface)">
         </div>
         <div id="plan"><div class="spinner"></div></div>
-        <p class="small" style="margin:0">Wizyty z Booksy dopisują się same (z godziną), gdy integracja jest podłączona. Ręcznie dodasz klientkę przyciskiem „+” przy nazwisku, do dnia wybranego wyżej, i od razu ustawisz godzinę. „Przesuń lub usuń wizytę” pod nazwiskiem zmienia dzień, godzinę albo rytuał, a „×” usuwa wizytę z planu. Zmiany wizyt z Booksy i z Wolnego Okienka same trafiają do Wolnego Okienka i do Booksy.</p>
+        <p class="small" style="margin:0">Przycisk „+” przy klientce dodaje ją do planu. Pod wizytą możesz zmienić jej termin lub rytuał albo wybrać „Umów ponownie”, żeby dodać kolejną.</p>
       </section>
       <div id="gaps"></div>
       <section style="display:flex;flex-direction:column;gap:10px">
@@ -871,15 +871,17 @@
   }
 
   // lista rytuałów podzielona na sekcje (CFG.SERVICE_GROUPS), jak w Wolnym Okienku
-  function serviceOptions(sel, withVouchers) {
+  function serviceOptions(sel, withVouchers, withPackages = false) {
     const opt = (x) => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`;
     const vouchers = withVouchers && (CFG.VOUCHERS || []).length ? `<optgroup label="Vouchery (już opłacone)">${CFG.VOUCHERS.map(opt).join('')}</optgroup>` : '';
+    const packages = CFG.PACKAGE_VISIT_SERVICES || [];
+    const packageOptions = withPackages && packages.length ? `<optgroup label="Wizyty z pakietu">${packages.map(opt).join('')}</optgroup>` : '';
     const groups = (CFG.SERVICE_GROUPS || []).map((g) => ({ title: g.title, items: g.items.filter((x) => CFG.SERVICES.includes(x)) }));
     const used = new Set(groups.flatMap((g) => g.items));
     const rest = CFG.SERVICES.filter((x) => !used.has(x));
-    if (!groups.length) return rest.map(opt).join('') + vouchers;
+    if (!groups.length) return packageOptions + rest.map(opt).join('') + vouchers;
     if (rest.length) groups.push({ title: 'Pozostałe', items: rest });
-    return groups.filter((g) => g.items.length).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map(opt).join('')}</optgroup>`).join('') + vouchers;
+    return packageOptions + groups.filter((g) => g.items.length).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map(opt).join('')}</optgroup>`).join('') + vouchers;
   }
 
   // ---------- voucher przy wizycie: kod (elektroniczny) albo papierowy ----------
@@ -922,7 +924,7 @@
 
   // potwierdzenie: dzień i godzina trafiają do planu dnia, klientka dostaje powiadomienie
   function openConfirm(r) {
-    const services = serviceOptions(r.service, true);
+    const services = serviceOptions(r.service, true, true);
     openSheet(`${bar('Potwierdź termin')}
       <p class="lead" style="margin-top:-8px">${esc(r.name)} prosi o: ${esc(dateLabel(r.pref_day))}, ${esc(r.pref_time ? 'ok. ' + r.pref_time : PART[r.pref_part])}.</p>
       <form class="panel" id="okForm">
@@ -1144,7 +1146,9 @@
     const hhmm = (iso) => new Date(iso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
     const row = (p) => {
       const done = p.status !== 'planned';
+      const pkg = Rules.pkgFromService(p.service);
       const tags = (p.booking_id ? ' <span class="tag">' + (p.wo ? 'Wolne Okienko' : 'Booksy') + '</span>' : '') + (p.conflict ? ' <span class="tag">kolizja</span>' : '') +
+        (pkg && pkg.type === 'visit' ? ' <span class="tag tag--solid">Wizyta z pakietu</span>' : '') +
         (!day && p.bday_today && p.birthday_used_year !== Rules.todayPL().y ? ' <span class="tag tag--solid">urodziny</span>' : '') +
         (refWelcome.has(p.card_id) && !done ? ' <span class="tag tag--solid">z polecenia −10%</span>' : '') +
         (depOf(p) ? ' <span class="tag tag--solid">zadatek ' + esc(zl(depOf(p).amount)) + '</span>' : '') +
@@ -1155,7 +1159,8 @@
       const editBtn = `<button class="linkbtn" data-plan-edit="${esc(p.id)}" style="text-align:left;min-height:34px;padding:0 6px 4px 0;font-size:13.5px">${p.editable ? 'Edytuj wizytę' : 'Usuń z planu'}</button>`;
       const brk = breakOf(p);
       const breakBtn = brk === null ? '' : `<button class="linkbtn" data-plan-break="${esc(p.id)}" style="text-align:left;min-height:34px;padding:0 6px 4px 0;font-size:13.5px">${brk.short ? 'Przerwa po: ' + brk.min + ' min (skrócona)' : 'Skróć przerwę po (' + brk.min + ' min)'}</button>`;
-      const timeLink = done ? '' : `<div style="flex-basis:100%;display:flex;flex-wrap:wrap;column-gap:16px;padding-left:58px">${editBtn}${breakBtn}</div>`;
+      const rebookBtn = p.card_id ? `<button class="linkbtn" data-plan-rebook="${esc(p.id)}" style="text-align:left;min-height:44px;padding:0 6px 4px 0;font-size:13.5px">Umów ponownie</button>` : '';
+      const timeLink = !done || rebookBtn ? `<div style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;column-gap:16px;padding-left:58px">${done ? '' : editBtn + breakBtn}${rebookBtn}</div>` : '';
       return `<div class="client" style="flex-wrap:wrap;row-gap:0">
         <button class="client__main" ${target} style="${done ? 'opacity:.6' : ''}">
           <span class="avatar" style="${done ? 'background:var(--gold);color:var(--on-gold);border-color:var(--gold)' : ''}">${done ? '✓' : esc(UI.initials(p.name))}</span>
@@ -1196,6 +1201,10 @@
     box.querySelectorAll('[data-plan-edit]').forEach((b) => b.addEventListener('click', () => {
       const p = pick(b.dataset.planEdit);
       if (p && !p.editable) openPlanCancel(p); else openPlanEdit(p);
+    }));
+    box.querySelectorAll('[data-plan-rebook]').forEach((b) => b.addEventListener('click', () => {
+      const p = pick(b.dataset.planRebook);
+      if (p && p.card_id) openPlanAdd({ id: p.card_id, name: p.name }, Rules.dayPL(0), p.service, false, true);
     }));
     // odwołana wizyta: usunięcie z planu (karta i pieczątki zostają bez zmian)
     box.querySelectorAll('[data-plan-break]').forEach((b) => b.addEventListener('click', () => {
@@ -1361,9 +1370,9 @@
 
   // dodanie do planu: dowolny dzień (do 30 dni naprzód) i godzina; fromCard = wróć do karty klientki po zapisie
   const whenName = (d) => d === Rules.dayPL(0) ? 'dziś' : d === Rules.dayPL(1) ? 'jutro' : dateLabel(d);
-  function openPlanAdd(c, day, service, fromCard) {
+  function openPlanAdd(c, day, service, fromCard, rebook = false) {
     if (!c) return;
-    openSheet(`${bar('Dodaj do planu')}
+    openSheet(`${bar(rebook ? 'Umów kolejną wizytę' : 'Dodaj do planu')}
       <p class="lead" style="margin-top:-8px">${esc(c.name)}</p>
       <form class="panel" id="paForm" novalidate>
         <div class="split" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
@@ -1371,7 +1380,7 @@
           <div class="field"><label for="paTime">Godzina</label><input class="input" id="paTime" type="time" step="900" style="min-width:0;width:100%"></div>
         </div>
         <span class="small" id="paWhen" style="margin-top:-4px"></span>
-        <div class="field"><label for="paSvc">Rytuał</label><select class="input" id="paSvc"><option value="">— wybierz (opcjonalnie) —</option>${serviceOptions(service, true)}</select></div>
+        <div class="field"><label for="paSvc">Rytuał</label><select class="input" id="paSvc"><option value="">— wybierz (opcjonalnie) —</option>${serviceOptions(service, true, true)}</select></div>
         ${voucherBox('paV', null)}
         <p class="error" id="paWarn" role="status" hidden style="margin:0"></p>
         <p class="error" id="paErr" role="alert" hidden></p>
@@ -1385,7 +1394,7 @@
     const label = () => {
       const ok = d.value && d.value >= Rules.dayPL(0) && d.value <= Rules.dayPL(PLAN_AHEAD);
       $('#paWhen').textContent = ok ? whenName(d.value).replace(/^./, (ch) => ch.toUpperCase()) + (t.value ? ', ' + t.value : ', bez godziny') : 'Wybierz dzień od dziś do ' + PLAN_AHEAD + ' dni naprzód.';
-      $('#paSave').textContent = t.value ? 'Dodaj na ' + t.value : 'Dodaj bez godziny';
+      $('#paSave').textContent = rebook ? 'Zapisz wizytę' : t.value ? 'Dodaj na ' + t.value : 'Dodaj bez godziny';
     };
     [t, d].forEach((el) => { el.addEventListener('input', label); el.addEventListener('change', label); });
     label();
@@ -1397,15 +1406,20 @@
       let v;
       try { v = voucherOf(); } catch (ex) { err.textContent = ex.message; err.hidden = false; return; }
       if (!d.value || d.value < Rules.dayPL(0) || d.value > Rules.dayPL(PLAN_AHEAD)) { err.textContent = 'Wybierz dzień od dziś do ' + PLAN_AHEAD + ' dni naprzód.'; err.hidden = false; return; }
+      if (rebook && !t.value) { err.textContent = 'Wybierz godzinę kolejnej wizyty.'; err.hidden = false; t.focus(); return; }
       const btn = $('#paSave'); btn.disabled = true;
       try {
         if (v) await Api.planAddVoucher(c.id, $('#paSvc').value, d.value, t.value, v.code, v.paper);
         else await Api.planAdd(c.id, $('#paSvc').value, d.value, t.value);
         const msg = 'Dodano do planu: ' + whenName(d.value) + (t.value ? ', ' + t.value : '') + (v ? (v.paper ? ' · voucher papierowy' : ' · voucher ' + v.code) : '') + '.';
-        if (fromCard) renderCard(); else closeSheet();
+        if (fromCard) { pkgPlanned = null; renderCard(); } else closeSheet();
         toast(msg);
       } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
     });
+    if (rebook) {
+      d.focus();
+      try { d.showPicker?.(); } catch (_) { /* pole daty jest nadal dostępne */ }
+    }
   }
 
   // zmiana wizyty dodanej w aplikacji: inny dzień, godzina, rytuał; stąd też usunięcie z planu
@@ -1414,8 +1428,6 @@
     const cur = p.start_at ? new Date(p.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : '';
     const packages = CFG.PACKAGE_VISIT_SERVICES || [];
     const hasSvc = p.service && [...CFG.SERVICES, ...(CFG.VOUCHERS || []), ...packages].includes(p.service);
-    const packageOptions = packages.length ? `<optgroup label="Wizyty z pakietu">${packages.map((name) =>
-      `<option${name === p.service ? ' selected' : ''}>${esc(name)}</option>`).join('')}</optgroup>` : '';
     openSheet(`${bar('Zmień wizytę')}
       <p class="lead" style="margin-top:-8px">${esc(p.name)}</p>
       <p class="small" style="margin:-10px 0 4px">Teraz: ${esc(whenName(p.day))}${cur ? ', ' + esc(cur) : ', bez godziny'}${p.service ? ' · ' + esc(p.service) : ''}</p>
@@ -1424,7 +1436,7 @@
           <div class="field"><label for="peDay">Dzień</label><input class="input" id="peDay" type="date" min="${Rules.dayPL(0)}" max="${Rules.dayPL(PLAN_AHEAD)}" value="${esc(p.day)}" style="min-width:0;width:100%"></div>
           <div class="field"><label for="peTime">Godzina</label><input class="input" id="peTime" type="time" step="900" value="${esc(cur)}" style="min-width:0;width:100%"></div>
         </div>
-        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${packageOptions}${serviceOptions(p.service, true)}</select></div>
+        <div class="field"><label for="peSvc">Rytuał</label><select class="input" id="peSvc">${hasSvc ? '' : `<option value="">${esc(p.service || '— bez zmian —')}</option>`}${serviceOptions(p.service, true, true)}</select></div>
         ${voucherBox('peV', p.voucher)}
         <p class="error" id="peWarn" role="status" hidden style="margin:0"></p>
         ${p.card_id ? '<label class="check"><input type="checkbox" id="peSms"> <span>Powiadom klientkę o nowym terminie (SMS i powiadomienie w aplikacji)</span></label>' : ''}
@@ -1588,7 +1600,7 @@
     const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
     const autoMode = auto ? (auto.type === 'buy' ? 'package_buy' : 'package_visit') : 'stamp';
     const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
-    const services = serviceOptions(lastService, true);
+    const services = serviceOptions(lastService, true, !!auto);
     // wizyta z vouchera: pieczątka albo bez, decyduje studio (oba przyciski równorzędne)
     const vPlan = currentPlan && Rules.isVoucher(currentPlanSvc);
     openSheet(`
@@ -1609,7 +1621,7 @@
         ${full ? '<button class="btn btn--paper" id="newCardBtn">Rozpocznij nową kartę</button>' : `
           <div class="field"><label for="svc">Rytuał</label><select class="input" id="svc"><option value="">— wybierz (opcjonalnie) —</option>${services}</select></div>
           <span class="label small">Rodzaj wizyty</span>
-          ${auto ? `<p class="small" style="margin:0;color:var(--text-2)">W Booksy ta wizyta to „${esc(currentPlanSvc)}”, czyli <span class="gold">${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}</span>. Kliknij złoty przycisk poniżej.</p>` : ''}
+          ${auto ? `<p class="small" style="margin:0;color:var(--text-2)">W planie ta wizyta to „${esc(currentPlanSvc)}”, czyli <span class="gold">${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}</span>.</p>` : ''}
           <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
           <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
         <div id="vVisit" style="display:flex;flex-direction:column;gap:8px" ${vPlan || Rules.isVoucher(lastService) ? '' : 'hidden'}>
@@ -1620,6 +1632,7 @@
         ${c.stamps > 0 ? '<button class="linkbtn" id="undoBtn" style="align-self:center">Cofnij ostatnią pieczątkę</button>' : ''}
       </section>
       <section class="panel" id="pkgBox" style="gap:10px" hidden></section>
+      <button class="btn btn--line" id="cardRebookBtn">Umów ponownie</button>
       <div class="btn-row">
         ${currentPlan ? '' : '<button class="btn btn--ghost" data-plan-btn="0">+ Plan dziś</button>'}
         <button class="btn btn--ghost" data-plan-btn="1">+ Plan jutro</button>
@@ -1677,8 +1690,12 @@
     });
     document.querySelectorAll('[data-plan-btn]').forEach((b) => b.addEventListener('click', () => {
       const o = +b.dataset.planBtn;
-      openPlanAdd(c, o === 2 ? Rules.dayPL(2) : Rules.dayPL(o), svc(), true);
+      openPlanAdd(c, Rules.dayPL(o), svc(), true);
     }));
+    on('#cardRebookBtn', () => {
+      const lastVisit = Rules.rituals(c.visits).find((v) => v.service);
+      openPlanAdd(c, Rules.dayPL(0), currentPlanSvc || lastVisit?.service, true, true);
+    });
     on('#editBtn', () => openEdit());
     on('#refSetBtn', () => { $('#refSetBtn').hidden = true; $('#refSetBox').hidden = false; $('#refSetQ').focus(); });
     bindRefSet(c);
