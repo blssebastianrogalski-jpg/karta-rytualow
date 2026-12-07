@@ -12,6 +12,7 @@
   let currentPlanSvc = '';
   let currentVoucher = null; // voucher wizyty otwartej z planu ({code, paper}) albo null  // nazwa usługi z tej pozycji planu (z Booksy rozpoznaje pakiet)
   let pkgPlanned = null;    // umówione wizyty otwartej karty (do pakietu)
+  let packageRender = 0;
   let currentDep = null;   // wpłacony zadatek do tej wizyty z planu (zadatek-wplacony.sql)
   let lastService = '';
   let tab = 'home';        // 'home' = klientki i plan dnia, 'sale' = sprzedaż vouchera, 'promo' = promocje
@@ -1673,7 +1674,7 @@
       </section>
       <section style="display:flex;flex-direction:column;gap:10px">
         <span class="eyebrow">Historia wizyt (odbyte)</span>
-        <div class="panel panel--tight">${(c.visits || []).length ? c.visits.map((v) => `<div class="list-row"><span>${esc(MODE_LABEL[v.kind])}${v.service ? ' · ' + esc(v.service) : ''}${v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : ''}${v.kind === 'package_visit' || v.kind === 'voucher' || v.kind === 'birthday' || v.kind === 'booksy' ? ' <span class="tag">bez pieczątki</span>' : ''}</span><span>${UI.fmtShort(v.created_at)}</span></div>`).join('') : '<p class="small" style="padding:12px 0;margin:0">Brak wizyt.</p>'}</div>
+        <div class="panel panel--tight" id="visitHistory"><p class="small">Wczytuję historię…</p></div>
       </section>
       <button class="btn btn--danger btn--sm" id="delBtn" style="align-self:center">Usuń kartę</button>`);
 
@@ -1699,7 +1700,7 @@
     on('#editBtn', () => openEdit());
     on('#refSetBtn', () => { $('#refSetBtn').hidden = true; $('#refSetBox').hidden = false; $('#refSetQ').focus(); });
     bindRefSet(c);
-    fillPkg(c);
+    loadVisitHistory(c);
     fillUpcoming(c);
     on('#delBtn', async () => {
       if (!(await UI.ask('Usunąć kartę: ' + c.name + '? Tego nie da się cofnąć.', 'Usuń'))) return;
@@ -1772,25 +1773,101 @@
     }
   }
 
+  async function loadVisitHistory(c) {
+    const box = $('#visitHistory');
+    const visits = await Api.cardVisits(c.id).catch(() => c.visits || []);
+    if (!box || !sheetIn.contains(box)) return;
+    showVisitHistory(c, box, visits);
+  }
+
+  function showVisitHistory(c, box, visits) {
+    const rows = visits.map((v) => {
+      const manual = v.package_kind_override;
+      const kind = Rules.pkgKind(v) || (manual === 'ordinary' ? 'stamp' : v.kind);
+      const label = manual === 'package_buy' ? 'Pierwsza wizyta z pakietu' : MODE_LABEL[kind] || kind;
+      const withoutStamp = ['package_visit', 'voucher', 'birthday', 'booksy'].includes(v.kind);
+      const created = UI.fmtShort(v.created_at);
+      const editable = v.id != null && Rules.canCorrectVisitPackage(v);
+      return `<div class="list-row" style="flex-wrap:wrap;gap:6px 12px">
+        <span style="min-width:0;overflow-wrap:anywhere">${esc(label)}${v.service ? ' · ' + esc(v.service) : ''}
+          ${v.kind === 'booksy' && kind !== 'booksy' ? ' <span class="tag">Booksy</span>' : ''}
+          ${v.discount ? ' <span class="tag tag--solid">−' + esc(v.discount) + '%</span>' : ''}${withoutStamp ? ' <span class="tag">bez pieczątki</span>' : ''}</span>
+        <span class="small">${esc(created)}</span>
+        ${editable ? `<button type="button" class="linkbtn" style="min-height:44px" data-edit-history="${esc(v.id)}" aria-label="Edytuj wizytę ${esc(created)}">Edytuj</button>` : ''}
+      </div>`;
+    });
+    box.innerHTML = rows.join('') || '<p class="small">Brak wizyt.</p>';
+    box.querySelectorAll('[data-edit-history]').forEach((button) => button.addEventListener('click', () => {
+      const visit = visits.find((v) => String(v.id) === button.dataset.editHistory);
+      if (visit) openVisitCorrection(c, box, button, visit);
+    }));
+    fillPkg(c, visits);
+  }
+
+  function openVisitCorrection(c, box, button, visit) {
+    box.querySelector('form[data-visit-correction]')?.remove();
+    button.closest('.list-row').insertAdjacentHTML('beforeend', `<form class="panel" data-visit-correction style="flex-basis:100%">
+      <div class="field"><label for="historyKind">Rodzaj odbytej wizyty</label><select class="input" id="historyKind">
+        <option value="">Rozpoznawaj automatycznie</option>
+        <option value="ordinary">Pojedynczy rytuał</option>
+        <option value="package_visit">Kolejna wizyta z pakietu</option>
+        <option value="package_buy">Pierwsza wizyta z pakietu</option>
+      </select></div>
+      <div class="field" id="historySizeField" hidden><label for="historySize">Liczba wizyt w pakiecie</label>
+        <input class="input" id="historySize" type="number" min="2" max="50" step="1" inputmode="numeric" value="${esc(visit.package_size_override || visit.package_size || '')}"></div>
+      <p class="small" style="margin:0">Korekta aktualizuje licznik pakietu. Zapisane pieczątki, data i rytuał pozostają bez zmian.</p>
+      <p class="error" role="alert" id="historyErr" hidden></p>
+      <div class="btn-row"><button type="submit" class="btn btn--gold">Zapisz korektę</button><button type="button" class="btn btn--ghost" id="cancelHistoryEdit">Anuluj</button></div>
+    </form>`);
+    const form = box.querySelector('form[data-visit-correction]');
+    const kind = form.querySelector('#historyKind');
+    const size = form.querySelector('#historySize');
+    kind.value = visit.package_kind_override || '';
+    const toggleSize = () => {
+      size.required = kind.value === 'package_buy';
+      form.querySelector('#historySizeField').hidden = !size.required;
+    };
+    kind.addEventListener('change', toggleSize);
+    toggleSize();
+    kind.focus();
+    form.querySelector('#cancelHistoryEdit').addEventListener('click', () => { form.remove(); button.focus(); });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const err = form.querySelector('#historyErr');
+      const buttons = box.querySelectorAll('button');
+      buttons.forEach((b) => { b.disabled = true; });
+      err.hidden = true;
+      try {
+        const visits = await Api.correctVisitPackage(c.id, visit.id, kind.value || null, size.required ? size.valueAsNumber : null);
+        if (sheetIn.contains(box)) showVisitHistory(c, box, visits);
+        toast('Zapisano korektę wizyty.');
+      } catch (e) {
+        err.textContent = e.message;
+        err.hidden = false;
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    });
+  }
+
   // Pakiet klientki: ile rytuałów wykorzystała i kiedy (to samo widzi w aplikacji w zakładce „Pakiet”).
   async function fillPkg(c, vs) {
-    if (!vs) { try { vs = await Api.cardVisits(c.id); } catch (e) { vs = c.visits || []; } }
+    const render = ++packageRender;
+    const box = sheetIn.querySelector('#pkgBox');
     if (Api.cardPlanned && (!pkgPlanned || pkgPlanned.id !== c.id)) pkgPlanned = { id: c.id, list: (await Api.cardPlanned(c.id).catch(() => null)) || [] };
     const pl = pkgPlanned && pkgPlanned.id === c.id ? pkgPlanned.list : [];
-    const box = sheetIn.querySelector('#pkgBox');
-    if (!box || !current || current.id !== c.id) return;
+    if (!box || !sheetIn.contains(box) || !current || current.id !== c.id || render !== packageRender) return;
     const all = Rules.packages(vs, pl);
     // otwarte z planu: pokaż pakiet, do którego należy ta wizyta (np. ostatnia ze starego pakietu, a nie nowy)
     const p = (currentPlan && all.find((x) => x.planned.some((u) => String(u.id) === String(currentPlan)))) || all[0];
     const lastAt = p && p.used.length ? new Date(p.used[p.used.length - 1].at) : 0;
     if (!p || (p.done && !p.planned.length && Date.now() - lastAt > 30 * 864e5)) { box.hidden = true; return; }
     const n = p.used.length;
-    const canSize = p.boughtAt && !p.fromShop && !p.fromBooksy;
+    const canSize = p.boughtAt && !p.fromShop && !p.fromBooksy && !p.manualStart;
     const hm = (u) => u.start_at ? new Date(u.start_at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : '';
     box.hidden = false;
     box.innerHTML = `
       <div class="row"><span class="eyebrow eyebrow--gold">${p.done ? 'Pakiet wykorzystany' : 'Pakiet'}</span><span class="strong gold">${p.size ? n + ' / ' + p.size : n + ' ' + UI.plural(n, 'rytuał', 'rytuały', 'rytuałów')}</span></div>
-      ${p.service ? `<span class="small">${esc(p.service)}${p.boughtAt ? ' · kupiony ' + esc(UI.fmtShort(p.boughtAt)) : ''}</span>` : ''}
+      ${p.service ? `<span class="small">${esc(p.service)}${p.boughtAt ? (p.manualStart ? ' · pierwsza wizyta ' : ' · kupiony ') + esc(UI.fmtShort(p.boughtAt)) : ''}</span>` : ''}
       ${p.size ? `<span class="strong gold">${p.done ? 'Wykorzystane wszystkie ' + p.size : 'Wykorzystane ' + n + ' z ' + p.size + ' · ' + UI.plural(p.left, 'został', 'zostały', 'zostało') + ' ' + p.left}</span>` : ''}
       ${p.fromBooksy || p.buyPlannedAt ? '<span class="small">Rozpoznany z nazwy usługi w Booksy.</span>' : ''}
       ${n ? `<div>${p.used.map((u, k) => `<div class="list-row"><span class="small">${k + 1}. ${esc(u.service && !/\d+\s*wizyt/i.test(u.service) ? u.service : 'Rytuał z pakietu')}</span><span class="small">${esc(UI.fmtDate(u.at))}</span></div>`).join('')}</div>` : p.planned.length ? '' : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}

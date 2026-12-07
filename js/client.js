@@ -949,14 +949,15 @@
   function ritualName(v) {
     if (v.kind === 'booksy' && Rules.pkgKind(v)) return 'Rytuał z pakietu';
     if (v.service && !/\d+\s*wizyt/i.test(v.service)) return cleanService(v.service);
-    return v.kind === 'birthday' ? 'Rytuał urodzinowy' : v.kind === 'package_visit' || v.kind === 'package_buy' ? 'Rytuał z pakietu' : 'Rytuał';
+    return v.kind === 'birthday' ? 'Rytuał urodzinowy' : Rules.pkgKind(v) ? 'Rytuał z pakietu' : 'Rytuał';
   }
   function ritualTags(v) {
     const k = Rules.pkgKind(v);
+    if (v.package_kind_override === 'package_buy') return ' <span class="tag">pierwsza wizyta z pakietu</span>';
     if (v.kind === 'booksy' && k) return k === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : ' <span class="tag">z pakietu</span>';
-    return (v.kind === 'package_visit' ? ' <span class="tag">z pakietu</span>' : '')
+    return (k === 'package_visit' ? ' <span class="tag">z pakietu</span>' : '')
       + (v.kind === 'voucher' ? ' <span class="tag">z vouchera</span>' : '')
-      + (v.kind === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : '')
+      + (k === 'package_buy' ? ' <span class="tag">zakup pakietu</span>' : '')
       + (v.kind === 'birthday' ? ' <span class="tag tag--solid">urodziny −20%</span>' : v.discount ? ' <span class="tag tag--solid">−' + v.discount + '%</span>' : '');
   }
   function ritualRow(v) { return `<div class="list-row"><span>${esc(ritualName(v))}${ritualTags(v)}</span><span>${UI.fmtShort(v.created_at)}</span></div>`; }
@@ -1001,7 +1002,7 @@
       return `<section class="panel${active ? ' panel--gold' : ''}" style="gap:12px" aria-label="Pakiet">
         <div class="row"><span class="eyebrow eyebrow--gold">${p.done && !pl.length ? 'Pakiet wykorzystany' : active ? 'Twój pakiet' : 'Wcześniejszy pakiet'}</span>${p.size && !(p.closed && !p.done) ? `<span class="strong">${n} / ${p.size}</span>` : ''}</div>
         ${p.service ? `<span class="strong" style="font-size:17px">${esc(cleanService(p.service))}</span>` : ''}
-        ${p.boughtAt ? `<span class="small">Kupiony ${esc(UI.fmtDate(p.boughtAt))}</span>` : p.buyPlannedAt ? `<span class="small">Zakup pakietu przy pierwszej wizycie: ${esc(UI.fmtDate(p.buyPlannedAt))}</span>` : ''}
+        ${p.boughtAt ? `<span class="small">${p.manualStart ? 'Pierwsza wizyta' : 'Kupiony'} ${esc(UI.fmtDate(p.boughtAt))}</span>` : p.buyPlannedAt ? `<span class="small">Zakup pakietu przy pierwszej wizycie: ${esc(UI.fmtDate(p.buyPlannedAt))}</span>` : ''}
         ${p.closed && !p.done ? '' : grid}
         <span class="strong gold">${esc(pkgHead(p))}</span>
         ${n ? `<div class="panel panel--tight" style="background:none;border:none;padding:0">${p.used.map((u, k) => `<div class="list-row"><span>${k + 1}. ${esc(usedName(u))}</span><span style="text-align:right">${esc(dayFmt(u.at))}</span></div>`).join('')}</div>` : pl.length ? '' : '<span class="small">Nie było jeszcze wizyty z tego pakietu.</span>'}
