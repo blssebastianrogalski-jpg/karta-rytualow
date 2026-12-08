@@ -1603,8 +1603,8 @@
     const auto = currentPlan ? Rules.pkgFromService(currentPlanSvc) : null;
     const autoMode = auto ? (auto.type === 'buy' ? 'package_buy' : 'package_visit') : 'stamp';
     const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
-    const services = serviceOptions(lastService, true, !!auto);
-    // wizyta z vouchera: pieczątka albo bez, decyduje studio (oba przyciski równorzędne)
+    const services = serviceOptions(lastService, true, true);
+    // Realizacja vouchera ma własny zapis wizyty i daje jedną pieczątkę.
     const vPlan = currentPlan && (currentVoucher || Rules.isVoucher(currentPlanSvc));
     openSheet(`
       ${bar(c.name)}
@@ -1627,9 +1627,9 @@
           ${auto ? `<p class="small" style="margin:0;color:var(--text-2)">W planie ta wizyta to „${esc(currentPlanSvc)}”, czyli <span class="gold">${auto.type === 'buy' ? 'zakup pakietu' + (auto.size ? ' (' + auto.size + ' ' + UI.plural(auto.size, 'rytuał', 'rytuały', 'rytuałów') + ')' : '') : 'wizyta z pakietu'}</span>.</p>` : ''}
           <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
           <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
-        <div id="vVisit" style="display:flex;flex-direction:column;gap:8px" ${vPlan || Rules.isVoucher(lastService) ? '' : 'hidden'}>
-          <p class="small" style="margin:0;color:var(--text-2)">Wizyta z vouchera${vPlan && currentVoucher ? (currentVoucher.paper ? ' <span class="gold">papierowego</span> (wykreśl go ze swojej listy)' : ' · kod <span class="gold">' + esc(currentVoucher.code) + '</span>') : ''}. Do zapłaty za rytuał: <strong>0 zł</strong>. Z pieczątką kliknij „Pojedynczy rytuał · +1 pieczątka”.</p>
-          <button class="btn btn--line" data-mode="voucher">Wizyta z vouchera · bez pieczątki</button>
+        <div id="vVisit" style="display:flex;flex-direction:column;gap:8px" hidden>
+          <p class="small" style="margin:0;color:var(--text-2)">Wizyta z vouchera${vPlan && currentVoucher ? (currentVoucher.paper ? ' <span class="gold">papierowego</span> (wykreśl go ze swojej listy)' : ' · kod <span class="gold">' + esc(currentVoucher.code) + '</span>') : ''}. Do zapłaty za rytuał: <strong>0 zł</strong>.</p>
+          <button class="btn btn--gold" data-mode="voucher">Wizyta z vouchera · +1 pieczątka</button>
         </div>
         <button class="btn ${mcls('package_visit', 'btn--ghost')}" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
         ${c.stamps > 0 ? '<button class="linkbtn" id="undoBtn" style="align-self:center">Cofnij ostatnią pieczątkę</button>' : ''}
@@ -1681,7 +1681,19 @@
       <button class="btn btn--danger btn--sm" id="delBtn" style="align-self:center">Usuń kartę</button>`);
 
     const svc = () => { const el = $('#svc'); return el ? el.value : ''; };
-    if ($('#svc')) $('#svc').addEventListener('change', () => { $('#vVisit').hidden = !(vPlan || Rules.isVoucher(svc())); });
+    const updateVisitModes = () => {
+      const voucher = vPlan || Rules.isVoucher(svc());
+      const packageVisit = (Rules.pkgFromService(svc()) || auto)?.type === 'visit';
+      $('#vVisit').hidden = full || !voucher;
+      const stamp = sheetIn.querySelector('[data-mode="stamp"]');
+      const purchase = sheetIn.querySelector('[data-mode="package_buy"]');
+      const packageSession = sheetIn.querySelector('[data-mode="package_visit"]');
+      if (stamp) stamp.hidden = !!voucher || packageVisit;
+      if (purchase) purchase.hidden = !!voucher || packageVisit;
+      packageSession.hidden = !!voucher;
+    };
+    if ($('#svc')) $('#svc').addEventListener('change', updateVisitModes);
+    updateVisitModes();
     sheetIn.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => record(b.dataset.mode, svc(), b)));
     on('#newCardBtn', async () => { try { current = await Api.startNewCard(c.id); toast('Nowa karta: ' + c.name + '. Teraz zapisz dzisiejszą wizytę.'); renderCard(); } catch (e) { fail(e); } });
     on('#undoBtn', async () => {
@@ -1787,7 +1799,7 @@
       const manual = v.package_kind_override;
       const kind = Rules.pkgKind(v) || (manual === 'ordinary' ? 'stamp' : v.kind);
       const label = manual === 'package_buy' ? 'Pierwsza wizyta z pakietu' : MODE_LABEL[kind] || kind;
-      const withoutStamp = ['package_visit', 'voucher', 'birthday', 'booksy'].includes(v.kind);
+      const withoutStamp = ['package_visit', 'birthday', 'booksy'].includes(v.kind) || (v.kind === 'voucher' && !v.voucher_stamp);
       const created = UI.fmtShort(v.created_at);
       const editable = v.id != null && Rules.canCorrectVisitPackage(v);
       return `<div class="list-row" style="flex-wrap:wrap;gap:6px 12px">
@@ -1944,18 +1956,18 @@
       if (mode === 'package_buy' && auto && auto.size && Api.setPackageSize) await Api.setPackageSize(c.id, auto.size).catch(() => {});
       pkgPlanned = null;
       current = (await Api.getCard(c.id).catch(() => null)) || current; // pieczątki za polecenie dopisuje baza
-      if (mode !== 'package_visit' && mode !== 'voucher') Api.notifyStamp(c.id, current.stamps).catch(() => {});
+      if (mode !== 'package_visit') Api.notifyStamp(c.id, current.stamps).catch(() => {});
       if (service) lastService = service;
       currentPlan = null;
       currentPlanSvc = '';
       const first = c.name.split(' ')[0];
       if (mode === 'package_visit') toast('Zapisano wizytę z pakietu (bez pieczątki).');
-      else if (mode === 'voucher') toast('Zapisano wizytę z vouchera (bez pieczątki).');
+      else if (mode === 'voucher') toast('Zapisano wizytę z vouchera i dodano pieczątkę (' + n + '/10).');
       else if (mode === 'stamp' && c.ref_welcome && n !== 5 && n !== 10) toast('Pierwszy rytuał z polecenia ' + first + ': nalicz rabat −10%.', 'reward');
       else if (n === 5) toast('5. rytuał ' + first + ': nalicz rabat −15%.', 'reward');
       else if (n === 10) toast('10. rytuał ' + first + ': nalicz rabat −30%.', 'reward');
       else toast('Dodano pieczątkę: ' + c.name + ' (' + n + '/10).');
-      renderCard(mode === 'package_visit' || mode === 'voucher' ? null : n);
+      renderCard(mode === 'package_visit' ? null : n);
       if (c.referred_by_name && !appVisits(c).length) refReward(c);
     } catch (e) { btn.disabled = false; fail(e); }
   }
