@@ -566,20 +566,23 @@
       }); }),
       recordVisit: (id, mode, service, planId) => run(() => { guard(); return mutate(id, (c, db) => {
         if (!['stamp', 'package_buy', 'package_visit', 'voucher'].includes(mode)) throw new Error('Nieznany rodzaj wizyty.');
+        const p = planId ? (db.plan || []).find((x) => x.id === planId && x.card_id === id && x.status === 'planned') : null;
+        if (planId && !p) throw new Error('Ta wizyta została już zapisana albo nie należy do tej karty.');
         let d = 0;
-        if (mode !== 'package_visit' && mode !== 'voucher') {
+        if (mode !== 'package_visit') {
           if (c.stamps >= 10) throw new Error('Karta jest pełna. Rozpocznij nową kartę.');
           c.stamps += 1;
-          d = Rules.discountFor(c.stamps);
+          if (mode !== 'voucher') d = Rules.discountFor(c.stamps);
         }
-        addVisit(db, c, { kind: mode, service: service || null, discount: d, created_at: new Date().toISOString() });
-        if (planId) { const p = (db.plan || []).find((x) => x.id === planId); if (p) { p.status = mode; if (service) p.service = service; gapBonus(db, c, p); } }
+        addVisit(db, c, { kind: mode, service: service || p?.service || null, discount: d, voucher_stamp: mode === 'voucher', created_at: new Date().toISOString() });
+        if (p) { p.status = mode; if (service) p.service = service; gapBonus(db, c, p); }
       }); }),
       removeStamp: (id) => run(() => { guard(); return mutate(id, (c) => {
         if (c.stamps <= 0) throw new Error('Na karcie nie ma pieczątek.');
         c.stamps -= 1;
-        const i = c.visits.findIndex((v) => v.kind === 'stamp' || v.kind === 'package_buy');
-        if (i >= 0) c.visits.splice(i, 1);
+        const i = c.visits.findIndex((v) => v.kind === 'stamp' || v.kind === 'package_buy' || (v.kind === 'voucher' && v.voucher_stamp));
+        if (i >= 0 && c.visits[i].kind === 'voucher') c.visits[i].voucher_stamp = false;
+        else if (i >= 0) c.visits.splice(i, 1);
       }); }),
       startNewCard: (id) => run(() => { guard(); return mutate(id, (c) => {
         if (c.stamps < 10) throw new Error('Nową kartę można rozpocząć dopiero po 10 pieczątkach.');
