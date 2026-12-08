@@ -429,7 +429,7 @@
   const normSvc = (s) => String(s || '').toLowerCase().replace(/[®™©]/g, '').replace(/^[^:]{2,40}:\s+/, '').replace(/\s+/g, ' ').trim();
   function findRitual(list, service) {
     const n = normSvc(service);
-    if (!n || /^pakiet|voucher/.test(n)) return null;
+    if (!n || Rules.isVoucher(service) || /^pakiet|voucher/.test(n)) return null;
     const rs = (list || []).filter((r) => !r.deposit && r.price > 0);
     const exact = rs.find((r) => normSvc(r.name) === n);
     if (exact) return exact;
@@ -1148,12 +1148,14 @@
     const row = (p) => {
       const done = p.status !== 'planned';
       const pkg = Rules.pkgFromService(p.service);
+      const voucher = p.status === 'voucher' || !!p.voucher || Rules.isVoucher(p.service);
       const tags = (p.booking_id ? ' <span class="tag">' + (p.wo ? 'Wolne Okienko' : 'Booksy') + '</span>' : '') + (p.conflict ? ' <span class="tag">kolizja</span>' : '') +
         (pkg && pkg.type === 'visit' ? ' <span class="tag tag--solid">Wizyta z pakietu</span>' : '') +
         (!day && p.bday_today && p.birthday_used_year !== Rules.todayPL().y ? ' <span class="tag tag--solid">urodziny</span>' : '') +
         (refWelcome.has(p.card_id) && !done ? ' <span class="tag tag--solid">z polecenia −10%</span>' : '') +
         (depOf(p) ? ' <span class="tag tag--solid">zadatek ' + esc(zl(depOf(p).amount)) + '</span>' : '') +
-        (p.voucher ? voucherTag(p.voucher) : Rules.isVoucher(p.service) && !done ? ' <span class="tag">voucher bez kodu</span>' : '');
+        (voucher ? ' <span class="tag tag--solid">Voucher · 0 zł</span>' : '') +
+        (p.voucher ? voucherTag(p.voucher) : voucher && !done ? ' <span class="tag">voucher bez kodu</span>' : '');
       const meta = (p.start_at ? hhmm(p.start_at) + ' · ' : done || p.booking_id ? '' : 'bez godziny · ') + (p.service || 'rytuał') + ' · ' +
         (!p.card_id ? 'bez karty, przypisz w Integracjach' : done ? (MODE_LABEL[p.status] || p.status) : p.stamps + '/10' + (p.stamps === 4 ? (day ? ' · −15%' : ' · teraz −15%') : p.stamps === 9 ? (day ? ' · −30%' : ' · teraz −30%') : ''));
       const target = p.card_id ? `data-open="${esc(p.card_id)}" data-plan="${day ? '' : esc(p.id)}"` : 'data-integr="1"';
@@ -1170,7 +1172,7 @@
         </button>
         ${done ? '' : `<button class="plus plus--ghost" data-plan-del="${esc(p.id)}" aria-label="Usuń z planu: ${esc(p.name)}">×</button>${day || !p.card_id ? '' : `<button class="plus" data-open="${esc(p.card_id)}" data-plan="${esc(p.id)}" aria-label="Zapisz wizytę: ${esc(p.name)}">›</button>`}`}
         ${timeLink}
-        ${depOf(p) ? depNote(p, depOf(p), !day) : ''}
+        ${depOf(p) && !voucher ? depNote(p, depOf(p), !day) : ''}
       </div>`;
     };
     const depNote = (p, d, today) => `<div class="hint hint--reward" style="flex-basis:100%;display:flex;flex-direction:column;gap:6px;margin:2px 0 8px">
@@ -1582,7 +1584,7 @@
         const p = plan.find((x) => String(x.id) === String(currentPlan));
         if (p && p.service) { lastService = p.service; currentPlanSvc = p.service; }
         if (p && p.status !== 'planned') currentPlan = null;
-        if (p && Rules.isVoucher(p.service) && Api.planVoucher) currentVoucher = await Api.planVoucher(p.id).catch(() => null);
+        if (p && Api.planVoucher) currentVoucher = await Api.planVoucher(p.id).catch(() => null);
         if (p && Api.depositsPlan) currentDep = ((await Api.depositsPlan(Rules.dayPL(0), Rules.dayPL(0)).catch(() => [])) || []).find((d) => String(d.plan_id) === String(p.id)) || null;
       } catch (e) { /* bez planu */ }
     }
@@ -1603,7 +1605,7 @@
     const mcls = (m, def) => (m === autoMode ? 'btn--gold' : auto && m === 'stamp' ? 'btn--line' : def);
     const services = serviceOptions(lastService, true, !!auto);
     // wizyta z vouchera: pieczątka albo bez, decyduje studio (oba przyciski równorzędne)
-    const vPlan = currentPlan && Rules.isVoucher(currentPlanSvc);
+    const vPlan = currentPlan && (currentVoucher || Rules.isVoucher(currentPlanSvc));
     openSheet(`
       ${bar(c.name)}
       <div id="cardTags" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:-8px">
@@ -1612,7 +1614,7 @@
         ${c.bday_today ? '<span class="tag tag--solid">urodziny dziś</span>' : ''}
       </div>
       ${currentPlan ? '<p class="small gold" style="margin:0">Wizyta z planu dnia. Po zapisaniu odhaczy się w planie.</p>' : ''}
-      ${currentDep ? `<div class="hint hint--reward" style="display:flex;flex-direction:column;gap:4px"><span class="strong">Zadatek wpłacony: ${esc(zl(currentDep.amount))}</span><span class="small" style="color:var(--text)">Pomniejsz paragon i opłatę od klientki o tę kwotę.</span></div>` : ''}
+      ${currentDep && !vPlan ? `<div class="hint hint--reward" style="display:flex;flex-direction:column;gap:4px"><span class="strong">Zadatek wpłacony: ${esc(zl(currentDep.amount))}</span><span class="small" style="color:var(--text)">Pomniejsz paragon i opłatę od klientki o tę kwotę.</span></div>` : ''}
       ${c.ref_welcome ? `<section class="panel panel--gold" style="gap:6px"><span class="eyebrow eyebrow--gold">Z polecenia${c.referred_by_name ? ' · ' + esc(c.referred_by_name) : ''}</span><span class="strong">Pierwszy pojedynczy rytuał −10%</span><span class="small" style="color:var(--text-2)">Rabat zapisze się sam przy „Pojedynczy rytuał”. Polecająca dostanie pieczątkę po tej wizycie.</span></section>` : ''}
       ${bdayAvail ? `<section class="panel panel--gold bday-today" style="gap:10px"><span class="eyebrow eyebrow--gold">Urodziny dziś · −20%</span><span class="small" style="color:var(--text-2)">Rabat urodzinowy na dzisiejszy rytuał. Nie łączy się z innymi promocjami, więc nie dodaje pieczątki.</span><button class="btn btn--gold" id="bdayBtn">Rytuał urodzinowy −20%</button></section>` : ''}
       <section class="panel">
@@ -1626,7 +1628,7 @@
           <button class="btn ${mcls('stamp', 'btn--gold')}" data-mode="stamp">Pojedynczy rytuał · +1 pieczątka</button>
           <button class="btn ${mcls('package_buy', 'btn--line')}" data-mode="package_buy">Zakup pakietu · +1 pieczątka</button>`}
         <div id="vVisit" style="display:flex;flex-direction:column;gap:8px" ${vPlan || Rules.isVoucher(lastService) ? '' : 'hidden'}>
-          <p class="small" style="margin:0;color:var(--text-2)">Wizyta z vouchera${vPlan && currentVoucher ? (currentVoucher.paper ? ' <span class="gold">papierowego</span> (wykreśl go ze swojej listy)' : ' · kod <span class="gold">' + esc(currentVoucher.code) + '</span>') : ''}. Rytuał jest opłacony. Pieczątka: Twoja decyzja. Z pieczątką kliknij „Pojedynczy rytuał · +1 pieczątka”.</p>
+          <p class="small" style="margin:0;color:var(--text-2)">Wizyta z vouchera${vPlan && currentVoucher ? (currentVoucher.paper ? ' <span class="gold">papierowego</span> (wykreśl go ze swojej listy)' : ' · kod <span class="gold">' + esc(currentVoucher.code) + '</span>') : ''}. Do zapłaty za rytuał: <strong>0 zł</strong>. Z pieczątką kliknij „Pojedynczy rytuał · +1 pieczątka”.</p>
           <button class="btn btn--line" data-mode="voucher">Wizyta z vouchera · bez pieczątki</button>
         </div>
         <button class="btn ${mcls('package_visit', 'btn--ghost')}" data-mode="package_visit">Wizyta z pakietu · bez pieczątki</button>
