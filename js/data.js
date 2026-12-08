@@ -50,7 +50,7 @@
     return null;
   };
   // Wizyta z vouchera: usługa zaczyna się od „Voucher” (lista CFG.VOUCHERS, a z Booksy i Wolnego Okienka „VOUCHER …”).
-  Rules.isVoucher = (service) => /^\s*voucher/i.test(String(service || ''));
+  Rules.isVoucher = (service) => /^[^\p{L}\p{N}]*voucher/iu.test(String(service || ''));
   // „AB-12 cd” → „AB-12CD”; porównanie kodów tylko po literach i cyfrach (jak vouchery-wizyty.sql)
   Rules.voucherCode = (code) => String(code || '').replace(/\s+/g, '').toUpperCase();
   const voucherKey = (code) => Rules.voucherCode(code).replace(/[^A-Z0-9]/g, '');
