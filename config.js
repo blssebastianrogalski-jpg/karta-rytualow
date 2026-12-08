@@ -51,6 +51,7 @@ window.APP_CONFIG = {
   VOUCHERS: [
     'Voucher Kobido UP®',
     'Voucher Master Kobido UP®',
+    'Voucher SEIKAO®',
     'Voucher Ukojenie Dla Żuchwy i Twarzy',
     'Voucher Head SPA Premium',
     'Voucher Refleksologia Stóp Premium',

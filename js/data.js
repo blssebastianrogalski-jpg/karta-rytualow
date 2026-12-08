@@ -155,7 +155,7 @@
     dur: { 'Kobido UP®': 90, 'Master Kobido UP®': 120, 'Head SPA Premium': 90, 'Access Bars®': 75, 'Refleksologia Stóp Premium': 45,
       'Masaż relaksacyjny 60 min': 60, 'Masaż relaksacyjny 90 min': 90, 'Masaż aromaterapeutyczny 60 min': 60, 'Masaż aromaterapeutyczny 90 min': 90,
       'Masaż gorącą świecą': 60, 'Masaż głowy, karku i obręczy barkowej': 45, 'Ukojenie Dla Żuchwy i Twarzy': 60, 'SEIKAO®': 90 ,
-      'Voucher Kobido UP®': 90, 'Voucher Master Kobido UP®': 120, 'Voucher Ukojenie Dla Żuchwy i Twarzy': 60, 'Voucher Head SPA Premium': 90,
+      'Voucher Kobido UP®': 90, 'Voucher Master Kobido UP®': 120, 'Voucher SEIKAO®': 90, 'Voucher Ukojenie Dla Żuchwy i Twarzy': 60, 'Voucher Head SPA Premium': 90,
       'Voucher Refleksologia Stóp Premium': 45, 'Voucher Masaż relaksacyjny 60 min': 60, 'Voucher Masaż relaksacyjny 90 min': 90,
       'Voucher Masaż relaksacyjno-aromaterapeutyczny 60 min': 60, 'Voucher Masaż relaksacyjno-aromaterapeutyczny 90 min': 90,
       'Voucher Ciepło, które otula (masaż gorącą świecą)': 60, 'Voucher Odprężający masaż głowy, szyi i obręczy': 45 },
