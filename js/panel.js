@@ -300,6 +300,7 @@
       openPickupMsg(pickupOrders.find((o) => o.order_id === +b.dataset.order), b.dataset.pk)));
     const codeBtn = $('#pkCode');
     if (codeBtn) codeBtn.addEventListener('click', openBoxCode);
+    if (location.hash === '#odbiory') { history.replaceState(null, '', location.pathname); box.scrollIntoView({ block: 'start' }); }
   }
 
   function openBoxCode() {

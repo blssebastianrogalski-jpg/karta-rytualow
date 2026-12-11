@@ -110,3 +110,33 @@ begin
 end $$;
 revoke execute on function public.voucher_pickup_email(bigint) from public, anon;
 grant execute on function public.voucher_pickup_email(bigint) to authenticated;
+
+-- ---------- Push do mnie, gdy ktoś opłaci voucher z odbiorem w studiu ----------
+-- Sklep (odbior-voucherow.php) po opłaceniu zamówienia wywołuje voucher_pickup_new ze swoim kluczem.
+-- W bazie trzymam tylko skrót SHA-256 klucza (booking_settings.voucher_push_key_hash). Klucz ustawia się raz:
+--   update public.booking_settings set voucher_push_key_hash = encode(sha256(convert_to('KLUCZ_Z_FRAGMENTU', 'UTF8')), 'hex') where id = 1;
+alter table public.booking_settings add column if not exists voucher_push_key_hash text;
+
+create table if not exists public.voucher_pickup_alerts (
+  order_id  bigint primary key,
+  at        timestamptz not null default now()
+);
+alter table public.voucher_pickup_alerts enable row level security;
+revoke all on public.voucher_pickup_alerts from anon, authenticated;
+
+create or replace function public.voucher_pickup_new(p_key text, p_order bigint, p_name text, p_items text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare h text;
+begin
+  select voucher_push_key_hash into h from public.booking_settings where id = 1;
+  if h is null or encode(sha256(convert_to(coalesce(p_key, ''), 'UTF8')), 'hex') <> h then raise exception 'Brak dostępu.'; end if;
+  if p_order is null or p_order <= 0 then return false; end if;
+  insert into public.voucher_pickup_alerts (order_id) values (p_order) on conflict do nothing;
+  if not found then return false; end if;  -- o tym zamówieniu już było
+  perform public.gap_owner_push('Nowy voucher do odbioru w studiu',
+    left(coalesce(nullif(trim(p_name), ''), 'Klientka') || ': ' || coalesce(nullif(trim(p_items), ''), 'voucher papierowy') || '. Przygotuj go i daj znać w panelu.', 300),
+    'panel.html#odbiory');
+  return true;
+end $$;
+revoke execute on function public.voucher_pickup_new(text, bigint, text, text) from public;
+grant execute on function public.voucher_pickup_new(text, bigint, text, text) to anon, authenticated;
