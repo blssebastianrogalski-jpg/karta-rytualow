@@ -1145,6 +1145,44 @@
         return s;
       }),
       ritualReceipts: () => run(() => { guard(); return (load().ritualReceipts || []).slice(0, 20); }),
+      // vouchery papierowe do odbioru (pokaz: dwa przykładowe zamówienia ze sklepu, bez SMS-ów)
+      pickupOrders: () => run(() => {
+        guard();
+        const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+        return [
+          { order_id: 3101, order_number: '3101', paid_at: ago(3), status: 'processing', first_name: 'Anna', name: 'Anna Kowalska', phone: '500 100 200',
+            email: 'anna@example.com', note: 'Prezent dla mamy', items: [{ name: 'Voucher Head SPA Premium – Reset Zmysłów', qty: 1, codes: [] }, { name: 'Koperta świąteczna do vouchera', qty: 1, codes: [] }] },
+          { order_id: 3098, order_number: '3098', paid_at: ago(26), status: 'processing', first_name: 'Tomasz', name: 'Tomasz Nowak', phone: '600 300 400',
+            email: 'tomasz@example.com', note: '', items: [{ name: 'Voucher kwotowy - 200 zł', qty: 2, codes: [] }] },
+          { order_id: 3090, order_number: '3090', paid_at: ago(80), status: 'completed', first_name: 'Ewa', name: 'Ewa Zielińska', phone: '',
+            email: 'ewa@example.com', note: '', items: [{ name: 'Voucher Kobido UP® – Rytuał Naturalnego Blasku', qty: 1, codes: [] }] }
+        ];
+      }),
+      pickupNote: (orderId, body) => run(() => { guard(); return { ok: true, email: !!body.email }; }),
+      pickupsSent: () => run(() => { guard(); return (load().pickups || []).slice(); }),
+      pickupSend: (p) => run(() => {
+        guard();
+        if (!['gotowy', 'skrzynka'].includes(p.mode)) throw new Error('Nieznany sposób odbioru.');
+        if (String(p.sms || '').trim().length < 10) throw new Error('Brak treści wiadomości.');
+        const db = load();
+        db.pickups = (db.pickups || []).filter((x) => x.order_id !== p.order_id);
+        const d = String(p.phone || '').replace(/\D/g, '');
+        const sms = /^(48)?[1-9]\d{8}$/.test(d);
+        const card = db.cards.find((c) => c.phone && String(c.phone).replace(/\D/g, '').slice(-9) === d.slice(-9));
+        const prev = (load().pickups || []).find((x) => x.order_id === p.order_id);
+        db.pickups.unshift({ order_id: p.order_id, order_number: p.order_number, buyer_name: p.name, phone: p.phone, mode: p.mode,
+          sms, push: !!card, email: false, sends: prev ? prev.sends + 1 : 1, sent_at: new Date().toISOString() });
+        save(db);
+        return { sms, push: !!card, card: card ? card.id : null };
+      }),
+      pickupEmail: (orderId) => run(() => { guard(); const db = load(); const x = (db.pickups || []).find((y) => y.order_id === orderId); if (x) x.email = true; save(db); }),
+      boxCode: () => run(() => { guard(); return load().boxCode || '308'; }),
+      boxCodeSet: (code) => run(() => {
+        guard();
+        const c = String(code || '').trim();
+        if (!/^[0-9]{3,8}$/.test(c)) throw new Error('Kod do zamka: same cyfry, od 3 do 8.');
+        const db = load(); db.boxCode = c; save(db); return c;
+      }),
       // integracja Booksy (pokaz: przykładowy stan po podłączeniu skryptu)
       booksyStatus: () => run(() => {
         guard();
@@ -1217,20 +1255,24 @@
     // Paragon za rytuał: fragment kodu w WordPressie (paragon-za-rytual.php).
     // Sklep sprawdza w Supabase, czy token należy do osoby z panelu, więc nie ma tu tajnego klucza.
     const PARAGON_API = CFG.PARAGON_API || 'https://twojecialotwojdobrostan.pl/wp-json/tctd/v1/paragon';
-    const paragon = async (path, body) => {
+    // Vouchery papierowe do odbioru w studiu: fragment kodu w WordPressie (odbior-voucherow.php), ten sam sposób logowania.
+    const ODBIOR_API = CFG.ODBIOR_API || PARAGON_API.replace(/\/paragon$/, '/odbiory');
+    const paragon = (path, body) => shop(PARAGON_API, 'Paragon za rytuał', path, body);
+    const odbior = (path, body) => shop(ODBIOR_API, 'Vouchery do odbioru', path, body);
+    const shop = async (base, snippet, path, body) => {
       const { data } = await sb.auth.getSession();
       const token = data && data.session && data.session.access_token;
       if (!token) throw new Error('Zaloguj się ponownie w panelu.');
       let res;
       try {
-        res = await fetch(PARAGON_API + path, {
+        res = await fetch(base + path, {
           method: body ? 'POST' : 'GET',
           headers: body ? { 'X-TCTD-Staff': token, 'Content-Type': 'application/json' } : { 'X-TCTD-Staff': token },
           body: body ? JSON.stringify(body) : undefined
         });
       } catch (e) { throw new Error('Brak połączenia ze sklepem. Spróbuj ponownie.'); }
       const j = await res.json().catch(() => null);
-      if (res.status === 404 && j && j.code === 'rest_no_route') throw new Error('W sklepie nie ma jeszcze fragmentu „Paragon za rytuał”.');
+      if (res.status === 404 && j && j.code === 'rest_no_route') throw new Error('W sklepie nie ma jeszcze fragmentu „' + snippet + '”.');
       if (!res.ok) throw new Error((j && j.message) || 'Sklep odpowiedział błędem ' + res.status + '.');
       return j;
     };
@@ -1399,6 +1441,15 @@
       issueReceipt: (p) => paragon('', p),
       ritualReceiptStatus: (id) => paragon('/' + id),
       ritualReceipts: () => paragon('/historia'),
+      // vouchery papierowe do odbioru w studiu (vouchery-odbior.sql + odbior-voucherow.php)
+      pickupOrders: () => odbior(''),
+      pickupNote: (orderId, body) => odbior('/' + orderId, body),
+      pickupsSent: () => rpc('voucher_pickups_list', {}),
+      pickupSend: (p) => rpc('voucher_pickup_send', { p_order: p.order_id, p_number: p.order_number || null, p_name: p.name || null,
+        p_phone: p.phone || null, p_mode: p.mode, p_sms: p.sms, p_push_title: p.push_title || null, p_push_body: p.push_body || null }),
+      pickupEmail: (orderId) => rpc('voucher_pickup_email', { p_order: orderId }),
+      boxCode: () => rpc('voucher_box_code', {}),
+      boxCodeSet: (code) => rpc('voucher_box_code_set', { p_code: code }),
       booksyStatus: () => rpc('booksy_status', {}),
       booksyNewKey: () => rpc('booksy_new_key', {}),
       booksyDisconnect: () => rpc('booksy_disconnect', {}),
