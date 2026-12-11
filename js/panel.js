@@ -109,6 +109,7 @@
       <button class="btn btn--line" id="newBtn">+ Nowa klientka bez aplikacji</button>
       <div id="smsAlert"></div>
       <div id="booksyAlert"></div>
+      <div id="pickups"></div>
       <div id="risks"></div>
       <div id="reqs"></div>
       <div id="bdays"></div>
@@ -168,6 +169,7 @@
     loadRequests();
     loadSmsAlert();
     loadBooksyAlert();
+    loadPickups();
     loadRisks();
     loadGaps();
   }
@@ -214,6 +216,206 @@
     $('#smsAlertHide').addEventListener('click', async () => {
       try { await Api.smsAlertDismiss(); } catch (e) { /* zostaw */ }
       box.innerHTML = '';
+    });
+  }
+
+  // ---------- vouchery papierowe do odbioru w studiu (zamówienia ze sklepu, forma „papierowy, odbiór osobisty”) ----------
+  // Lista zamówień: fragment kodu w sklepie (wordpress/odbior-voucherow.php). Komu wysłałam wiadomość: vouchery-odbior.sql.
+  // „Voucher gotowy” = odbiór osobisty w studiu, „Voucher w skrzynce” = skrzynka na zamek szyfrowy (kod z ustawień w bazie).
+  // Wiadomość: push (gdy kupująca ma kartę z powiadomieniami) i SMS; bez polskiego numeru komórkowego: e-mail przez sklep.
+  const PICKUP_MODE = { gotowy: 'Voucher gotowy', skrzynka: 'Voucher w skrzynce' };
+  const PICKUP_SHOW_SENT_DAYS = 30;
+  // Kiedy można odebrać voucher ze skrzynki (wstawiane do wiadomości „Voucher w skrzynce”)
+  const PICKUP_BOX_HOURS = 'od poniedziałku do piątku od 8:00 do 17:00, a w soboty od 9:00 do 13:00'
+  let pickupOrders = [], pickupSent = {}, boxCode = null;
+  const phonePL = (p) => {
+    const raw = String(p || '').trim(), d = raw.replace(/\D/g, '');
+    if (raw.startsWith('+')) return /^48[1-9]\d{8}$/.test(d);
+    return /^(0048|48)?[1-9]\d{8}$/.test(d);
+  };
+  const isVoucherItem = (it) => /voucher/i.test(it.name) && !/koperta/i.test(it.name);
+  const pickupItems = (o) => (o.items || []).map((it) => esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') +
+    ((it.codes || []).length ? ' <span class="small">(kod ' + esc(it.codes.join(', ')) + ')</span>' : '')).join('<br>');
+  const pickupWhen = (iso) => iso ? new Date(iso).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : '';
+
+  async function loadPickups() {
+    const box = $('#pickups');
+    if (!box) return;
+    let sent = [];
+    try {
+      [pickupOrders, sent, boxCode] = await Promise.all([Api.pickupOrders(), Api.pickupsSent(), Api.boxCode()]);
+    } catch (e) {
+      // przed instalacją fragmentu w sklepie albo przed uruchomieniem vouchery-odbior.sql okienka po prostu nie ma
+      if (/nie ma jeszcze fragmentu|could not find the function|schema cache/i.test(e.message || '')) { box.innerHTML = ''; return; }
+      box.innerHTML = `<div class="hint hint--error" style="display:flex;flex-direction:column;gap:8px">
+        <span><span class="strong">Nie mogę pobrać voucherów do odbioru.</span> ${esc(e.message || '')}</span>
+        <span><button class="btn btn--ghost btn--sm" id="pkRetry">Spróbuj ponownie</button></span></div>`;
+      $('#pkRetry').addEventListener('click', loadPickups);
+      return;
+    }
+    pickupSent = {};
+    (sent || []).forEach((s) => { pickupSent[String(s.order_id)] = s; });
+    const open = pickupOrders.filter((o) => !pickupSent[String(o.order_id)]);
+    const since = Date.now() - PICKUP_SHOW_SENT_DAYS * 864e5;
+    const done = pickupOrders.filter((o) => { const s = pickupSent[String(o.order_id)]; return s && new Date(s.sent_at) > since; });
+    if (!open.length && !done.length) { box.innerHTML = ''; return; }
+    const tel = (p) => String(p || '').replace(/[^\d+]/g, '');
+    const row = (o, i, isDone) => {
+      const s = pickupSent[String(o.order_id)];
+      const via = s ? [s.push && 'push', s.sms && 'SMS', s.email && 'e-mail'].filter(Boolean).join(' i ') : '';
+      return `<div style="display:flex;flex-direction:column;gap:4px${i ? ';padding-top:10px;border-top:1px solid var(--line-soft)' : ''}">
+        <span class="strong" style="color:var(--text)">${esc(o.name || 'Bez imienia')} <span class="small">· zamówienie nr ${esc(o.order_number)}</span></span>
+        <span class="small" style="color:var(--text)">${pickupItems(o)}</span>
+        <span class="small" style="color:var(--text-2)">opłacone ${esc(pickupWhen(o.paid_at))}${o.phone ? ' · ' + esc(o.phone) : ' · bez telefonu'}</span>
+        ${o.note ? `<span class="small" style="color:var(--text);font-style:italic">„${esc(o.note)}”</span>` : ''}
+        ${s ? `<span class="small gold">${esc(PICKUP_MODE[s.mode])}: wysłane ${esc(pickupWhen(s.sent_at))}${via ? ' (' + esc(via) + ')' : ' (nic nie wyszło)'}${s.sends > 1 ? ', ' + s.sends + ' razy' : ''}</span>` : ''}
+        <div class="btn-row" style="margin-top:4px">
+          <button class="btn ${isDone ? 'btn--line' : 'btn--gold'} btn--sm" data-pk="gotowy" data-order="${o.order_id}">Voucher gotowy</button>
+          <button class="btn ${isDone ? 'btn--line' : 'btn--gold'} btn--sm" data-pk="skrzynka" data-order="${o.order_id}">Voucher w skrzynce</button>
+        </div>
+        <div class="btn-row">
+          ${o.phone ? `<a class="btn btn--ghost btn--sm" href="tel:${esc(tel(o.phone))}">Zadzwoń</a>` : ''}
+          ${o.admin_url ? `<a class="btn btn--ghost btn--sm" href="${esc(o.admin_url)}" target="_blank" rel="noopener">Zamówienie w sklepie</a>` : ''}
+        </div>
+      </div>`;
+    };
+    box.innerHTML = `
+      ${open.length ? `<div class="panel panel--gold" style="padding:14px 16px;gap:10px">
+        <span class="eyebrow eyebrow--gold">${open.length === 1 ? 'Voucher do odbioru w studiu' : 'Vouchery do odbioru w studiu: ' + open.length}</span>
+        <span class="small" style="color:var(--text-2);margin-top:-4px">Zamówienia ze sklepu z formą papierową i odbiorem osobistym. Gdy voucher jest gotowy, wybierz sposób odbioru. Przed wysłaniem zobaczysz wiadomość do klientki.</span>
+        ${open.map((o, i) => row(o, i, false)).join('')}
+        <span class="small" style="color:var(--text-2);padding-top:8px;border-top:1px solid var(--line-soft)">Kod do zamka skrzynki: <b>${esc(boxCode || '')}</b> · <button class="linkbtn" id="pkCode">Zmień</button></span>
+      </div>` : ''}
+      ${done.length ? `<details class="panel" style="padding:14px 16px;gap:8px">
+        <summary class="eyebrow" style="cursor:pointer">Vouchery do odbioru · powiadomione (${PICKUP_SHOW_SENT_DAYS} dni): ${done.length}</summary>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">${done.map((o, i) => row(o, i, true)).join('')}
+        ${open.length ? '' : `<span class="small" style="color:var(--text-2);padding-top:8px;border-top:1px solid var(--line-soft)">Kod do zamka skrzynki: <b>${esc(boxCode || '')}</b> · <button class="linkbtn" id="pkCode">Zmień</button></span>`}</div>
+      </details>` : ''}`;
+    box.querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('click', () =>
+      openPickupMsg(pickupOrders.find((o) => o.order_id === +b.dataset.order), b.dataset.pk)));
+    const codeBtn = $('#pkCode');
+    if (codeBtn) codeBtn.addEventListener('click', openBoxCode);
+    if (location.hash === '#odbiory') { history.replaceState(null, '', location.pathname); box.scrollIntoView({ block: 'start' }); }
+  }
+
+  function openBoxCode() {
+    openSheet(`${bar('Kod do zamka skrzynki')}
+      <form class="panel" id="bcForm" novalidate>
+        <div class="field"><label for="bcCode">Kod (same cyfry)</label><input class="input" id="bcCode" inputmode="numeric" maxlength="8" value="${esc(boxCode || '')}"></div>
+        <p class="small" style="margin:0">Ten kod wpisuję do wiadomości „Voucher w skrzynce”. Po zmianie kodu na zamku zmień go też tutaj. Osoby, które dostały wcześniejsze wiadomości, znają stary kod.</p>
+        <p class="error" id="bcErr" role="alert" hidden></p>
+        <button class="btn btn--gold" type="submit">Zapisz kod</button>
+      </form>`);
+    $('#bcForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        boxCode = await Api.boxCodeSet($('#bcCode').value.trim());
+        toast('Zapisany kod do zamka: ' + boxCode, 'success');
+        closeSheet(); loadPickups();
+      } catch (ex) { const el = $('#bcErr'); el.textContent = ex.message; el.hidden = false; }
+    });
+  }
+
+  // Treść wiadomości (krótka: bez nazwy vouchera i adresu, klientka zna je z zamówienia). o: { pani, greet, code, first }
+  function pickupText(order, mode, o) {
+    const items = (order.items || []).filter(isVoucherItem);
+    const many = items.reduce((a, it) => a + (it.qty || 1), 0) > 1;
+    const P = o.pani ? 'Panią' : 'Pana', Pd = o.pani ? 'Pani' : 'Panu';
+    const what = many ? 'Vouchery' : 'Voucher', it = many ? 'je' : 'go';
+    const lines = ['Dzień dobry' + (o.greet ? ' ' + o.greet : '') + '.'];
+    if (mode === 'gotowy') {
+      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' są już gotowe i czekają' : ' jest już gotowy i czeka') + ' na ' + P + ' w studiu. ' +
+        'Proszę o SMS lub telefon pod numer ' + CFG.PHONE + ', kiedy będzie ' + Pd + ' wygodnie ' + it + ' odebrać.');
+    } else {
+      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce przy studiu. ' +
+        'Można ' + it + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
+      lines.push('Jak odebrać:\n' +
+        '1. Proszę ustawić na zamku kod ' + (o.code || '') + '.\n' +
+        '2. Przekręcić gałkę w prawo i otworzyć skrzynkę.\n' +
+        '3. Wyjąć ' + (many ? 'vouchery' : 'voucher') + ' z karteczką z imieniem' + (o.first ? ' „' + o.first + '”' : ' ' + (o.pani ? 'Pani' : 'Pana')) + '. Jeśli kopert jest kilka, proszę wziąć tylko ' + (many ? 'te' : 'tę') + ' z tym imieniem.\n' +
+        '4. Zamknąć skrzynkę i przestawić zamek na dowolną inną liczbę.');
+      lines.push('W razie pytań: ' + CFG.PHONE + '.');
+    }
+    lines.push('Ciepło pozdrawiam,\nJustyna');
+    return lines.join('\n\n');
+  }
+  function pickupPush(mode, code, viaSms) {
+    return mode === 'gotowy'
+      ? { title: 'Twój voucher jest gotowy', body: 'Czeka na Ciebie w studiu. Napisz albo zadzwoń, kiedy chcesz go odebrać: ' + CFG.PHONE + '.' }
+      : { title: 'Twój voucher czeka w skrzynce', body: 'Kod do zamka: ' + code + '. ' + (viaSms ? 'Jak odebrać, napisałam Ci w SMS-ie.' : 'Przekręć gałkę w prawo, weź kopertę ze swoim imieniem i przestaw zamek na inną liczbę.') };
+  }
+
+  function openPickupMsg(order, mode) {
+    if (!order) return;
+    const first = String(order.first_name || order.name || '').trim().split(/\s+/)[0] || '';
+    let pani = guessPani(first), edited = false;
+    const sms = phonePL(order.phone);
+    const mail = !sms && EMAIL_RE.test(order.email || '');
+    const prev = pickupSent[String(order.order_id)];
+    const night = () => { const h = +new Date().toLocaleTimeString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Europe/Warsaw' }); return h >= 21 || h < 8; };
+    const route = sms
+      ? 'SMS z numeru studia na ' + order.phone + ' i push, jeśli ta osoba ma kartę z powiadomieniami.'
+      : mail ? 'Brak polskiego numeru komórkowego, więc wiadomość pójdzie e-mailem na ' + order.email + ' (jako notatka do zamówienia ze sklepu) i push, jeśli ma kartę.'
+        : 'Brak numeru komórkowego i e-maila: wyślę tylko push, jeśli ta osoba ma kartę. Lepiej zadzwoń.';
+    openSheet(`${bar(PICKUP_MODE[mode])}
+      <p class="lead" style="margin-top:-8px">${esc(order.name || '')} · zamówienie nr ${esc(order.order_number)}</p>
+      <form class="panel" id="pkForm" novalidate>
+        ${prev ? `<p class="hint" style="margin:0">Już wysłałam wiadomość „${esc(PICKUP_MODE[prev.mode])}” ${esc(pickupWhen(prev.sent_at))}. Ta pójdzie jeszcze raz.</p>` : ''}
+        <span class="eyebrow">Zwrot grzecznościowy</span>
+        <div class="btn-row">
+          <label class="check" style="flex:1"><input type="radio" name="pkForm" value="pani" ${pani ? 'checked' : ''}> <span>Pani</span></label>
+          <label class="check" style="flex:1"><input type="radio" name="pkForm" value="pan" ${pani ? '' : 'checked'}> <span>Pan</span></label>
+        </div>
+        <div class="field"><label for="pkGreet">Jak się zwracam (po „Dzień dobry”)</label><input class="input" id="pkGreet" maxlength="40" value="${esc(greetFor(first, pani))}"></div>
+        <div class="field"><label for="pkText">Treść wiadomości (możesz ją zmienić)</label><textarea class="input" id="pkText" rows="16"></textarea></div>
+        <span class="small" id="pkCount" style="margin-top:-6px"></span>
+        <p class="small" style="margin:0">${esc(route)}</p>
+        <p class="error" id="pkNight" role="status" ${night() ? '' : 'hidden'} style="margin:0">Jest pora ciszy nocnej (21:00–8:00). Możesz też wysłać wiadomość rano.</p>
+        <p class="error" id="pkErr" role="alert" hidden></p>
+        <button class="btn btn--gold" type="submit" id="pkSend">Wyślij wiadomość</button>
+      </form>`);
+    const ta = $('#pkText');
+    const count = () => {
+      const n = ta.value.trim().length;
+      $('#pkCount').textContent = n + ' znaków' + (sms ? ' · ' + smsParts(ta.value.trim()) + ' ' + UI.plural(smsParts(ta.value.trim()), 'część', 'części', 'części') + ' SMS' : '');
+      $('#pkSend').disabled = n < 10 || (sms && n > SMS_MAX);
+      if (sms && n > SMS_MAX) { $('#pkErr').textContent = 'SMS może mieć najwyżej ' + SMS_MAX + ' znaków.'; $('#pkErr').hidden = false; } else $('#pkErr').hidden = true;
+    };
+    const fill = () => { ta.value = pickupText(order, mode, { pani, greet: $('#pkGreet').value.trim(), code: boxCode, first }); count(); };
+    fill();
+    ta.addEventListener('input', () => { edited = true; count(); });
+    $('#pkGreet').addEventListener('input', () => { if (!edited) fill(); });
+    sheetIn.querySelectorAll('input[name="pkForm"]').forEach((r) => r.addEventListener('change', async () => {
+      const next = r.value === 'pani';
+      if (next === pani) return;
+      if (edited && !(await UI.ask('Ułożyć treść od nowa? Twoje ręczne zmiany w treści zostaną zastąpione.', 'Ułóż od nowa'))) {
+        sheetIn.querySelector('input[name="pkForm"][value="' + (pani ? 'pani' : 'pan') + '"]').checked = true; return;
+      }
+      pani = next; edited = false; $('#pkGreet').value = greetFor(first, pani); fill();
+    }));
+    $('#pkForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = ta.value.trim();
+      const btn = $('#pkSend');
+      btn.disabled = true; btn.textContent = 'Wysyłam…';
+      try {
+        const push = pickupPush(mode, boxCode, sms);
+        const res = await Api.pickupSend({ order_id: order.order_id, order_number: order.order_number, name: order.name, phone: order.phone,
+          mode, sms: text, push_title: push.title, push_body: push.body });
+        let emailed = false;
+        try {
+          const n = await Api.pickupNote(order.order_id, { mode, text, email: !res.sms && mail });
+          emailed = !!(n && n.email);
+          if (emailed) await Api.pickupEmail(order.order_id);
+        } catch (ex) { if (!res.sms && mail) toast('E-mail nie wyszedł: ' + ex.message, 'error'); }
+        const via = [res.push && 'push', res.sms && 'SMS', emailed && 'e-mail'].filter(Boolean);
+        if (via.length) toast('Wysłane: ' + via.join(' i ') + '.', 'success');
+        else toast('Nic nie wyszło: brak numeru, e-maila i powiadomień. Zadzwoń do tej osoby.', 'error');
+        closeSheet(); loadPickups();
+      } catch (ex) {
+        const el = $('#pkErr'); el.textContent = ex.message; el.hidden = false;
+        btn.disabled = false; btn.textContent = 'Wyślij wiadomość';
+      }
     });
   }
 
