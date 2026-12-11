@@ -225,6 +225,8 @@
   // Wiadomość: push (gdy kupująca ma kartę z powiadomieniami) i SMS; bez polskiego numeru komórkowego: e-mail przez sklep.
   const PICKUP_MODE = { gotowy: 'Voucher gotowy', skrzynka: 'Voucher w skrzynce' };
   const PICKUP_SHOW_SENT_DAYS = 30;
+  // Kiedy można odebrać voucher ze skrzynki (wstawiane do wiadomości „Voucher w skrzynce”)
+  const PICKUP_BOX_HOURS = 'od poniedziałku do piątku od 8:00 do 17:00, a w soboty od 9:00 do 13:00'
   let pickupOrders = [], pickupSent = {}, boxCode = null;
   const phonePL = (p) => {
     const raw = String(p || '').trim(), d = raw.replace(/\D/g, '');
@@ -339,7 +341,7 @@
     } else {
       const it = many ? 'vouchery' : 'voucher';
       lines.push('Dziękuję za zamówienie. ' + what.trim() + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce na vouchery przy studiu ' + CFG.STUDIO_NAME +
-        ' (' + CFG.ADDRESS.replace(/,\s*\d{2}-\d{3}\s*Klucze$/, '') + ', Klucze). Można ' + (many ? 'je' : 'go') + ' odebrać o dowolnej porze, bez umawiania się.');
+        ' (' + CFG.ADDRESS.replace(/,\s*\d{2}-\d{3}\s*Klucze$/, '') + ', Klucze). Można ' + (many ? 'je' : 'go') + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
       lines.push('Jak odebrać:\n' +
         '1. Proszę ustawić na zamku kod ' + (o.code || '') + '.\n' +
         '2. Przekręcić gałkę w prawo i otworzyć skrzynkę.\n' +
