@@ -221,7 +221,8 @@
 
   // ---------- vouchery papierowe do odbioru w studiu (zamówienia ze sklepu, forma „papierowy, odbiór osobisty”) ----------
   // Lista zamówień: fragment kodu w sklepie (wordpress/odbior-voucherow.php). Komu wysłałam wiadomość: vouchery-odbior.sql.
-  // „Voucher gotowy” = odbiór osobisty w studiu, „Voucher w skrzynce” = skrzynka na zamek szyfrowy (kod z ustawień w bazie).
+  // Jedna opcja wysyłki (decyzja 2026-12-11): „Voucher w skrzynce” = skrzynka na zamek szyfrowy (kod z ustawień w bazie).
+  // „Voucher gotowy” zostaje tylko jako nazwa we wcześniejszej historii wysyłek.
   // Wiadomość: push (gdy kupująca ma kartę z powiadomieniami) i SMS; bez polskiego numeru komórkowego: e-mail przez sklep.
   const PICKUP_MODE = { gotowy: 'Voucher gotowy', skrzynka: 'Voucher w skrzynce' };
   const PICKUP_SHOW_SENT_DAYS = 30;
@@ -270,7 +271,6 @@
         ${o.note ? `<span class="small" style="color:var(--text);font-style:italic">„${esc(o.note)}”</span>` : ''}
         ${s ? `<span class="small gold">${esc(PICKUP_MODE[s.mode])}: wysłane ${esc(pickupWhen(s.sent_at))}${via ? ' (' + esc(via) + ')' : ' (nic nie wyszło)'}${s.sends > 1 ? ', ' + s.sends + ' razy' : ''}</span>` : ''}
         <div class="btn-row" style="margin-top:4px">
-          <button class="btn ${isDone ? 'btn--line' : 'btn--gold'} btn--sm" data-pk="gotowy" data-order="${o.order_id}">Voucher gotowy</button>
           <button class="btn ${isDone ? 'btn--line' : 'btn--gold'} btn--sm" data-pk="skrzynka" data-order="${o.order_id}">Voucher w skrzynce</button>
         </div>
         <div class="btn-row">
@@ -282,7 +282,7 @@
     box.innerHTML = `
       ${open.length ? `<div class="panel panel--gold" style="padding:14px 16px;gap:10px">
         <span class="eyebrow eyebrow--gold">${open.length === 1 ? 'Voucher do odbioru w studiu' : 'Vouchery do odbioru w studiu: ' + open.length}</span>
-        <span class="small" style="color:var(--text-2);margin-top:-4px">Zamówienia ze sklepu z formą papierową i odbiorem osobistym. Gdy voucher jest gotowy, wybierz sposób odbioru. Przed wysłaniem zobaczysz wiadomość do klientki.</span>
+        <span class="small" style="color:var(--text-2);margin-top:-4px">Zamówienia ze sklepu z formą papierową i odbiorem osobistym. Gdy voucher jest w skrzynce, kliknij „Voucher w skrzynce”. Przed wysłaniem zobaczysz wiadomość do klientki.</span>
         ${open.map((o, i) => row(o, i, false)).join('')}
         <span class="small" style="color:var(--text-2);padding-top:8px;border-top:1px solid var(--line-soft)">Kod do zamka skrzynki: <b>${esc(boxCode || '')}</b> · <button class="linkbtn" id="pkCode">Zmień</button></span>
       </div>` : ''}
@@ -323,26 +323,19 @@
     const P = o.pani ? 'Panią' : 'Pana', Pd = o.pani ? 'Pani' : 'Panu';
     const what = many ? 'Vouchery' : 'Voucher', it = many ? 'je' : 'go';
     const lines = ['Dzień dobry' + (o.greet ? ' ' + o.greet : '') + '.'];
-    if (mode === 'gotowy') {
-      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' są już gotowe i czekają' : ' jest już gotowy i czeka') + ' na ' + P + ' w studiu. ' +
-        'Proszę o SMS lub telefon pod numer ' + CFG.PHONE + ', kiedy będzie ' + Pd + ' wygodnie ' + it + ' odebrać.');
-    } else {
-      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce przy studiu. ' +
-        'Można ' + it + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
-      lines.push('Jak odebrać:\n' +
-        '1. Proszę ustawić na zamku kod ' + (o.code || '') + '.\n' +
-        '2. Przekręcić gałkę w prawo i otworzyć skrzynkę.\n' +
-        '3. Wyjąć ' + (many ? 'vouchery' : 'voucher') + ' z karteczką z imieniem' + (o.first ? ' „' + o.first + '”' : ' ' + (o.pani ? 'Pani' : 'Pana')) + '. Jeśli kopert jest kilka, proszę wziąć tylko ' + (many ? 'te' : 'tę') + ' z tym imieniem.\n' +
-        '4. Zamknąć skrzynkę i przestawić zamek na dowolną inną liczbę.');
-      lines.push('W razie pytań: ' + CFG.PHONE + '.');
-    }
+    lines.push('Dziękuję za zamówienie. ' + what + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce przy studiu. ' +
+      'Można ' + it + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
+    lines.push('Jak odebrać:\n' +
+      '1. Proszę ustawić na zamku kod ' + (o.code || '') + '.\n' +
+      '2. Przekręcić gałkę w prawo i otworzyć skrzynkę.\n' +
+      '3. Wyjąć ' + (many ? 'vouchery' : 'voucher') + ' z karteczką z imieniem' + (o.first ? ' „' + o.first + '”' : ' ' + (o.pani ? 'Pani' : 'Pana')) + '. Jeśli kopert jest kilka, proszę wziąć tylko ' + (many ? 'te' : 'tę') + ' z tym imieniem.\n' +
+      '4. Zamknąć skrzynkę i przestawić zamek na dowolną inną liczbę.');
+    lines.push('W razie pytań: ' + CFG.PHONE + '.');
     lines.push('Ciepło pozdrawiam,\nJustyna');
     return lines.join('\n\n');
   }
   function pickupPush(mode, code, viaSms) {
-    return mode === 'gotowy'
-      ? { title: 'Twój voucher jest gotowy', body: 'Czeka na Ciebie w studiu. Napisz albo zadzwoń, kiedy chcesz go odebrać: ' + CFG.PHONE + '.' }
-      : { title: 'Twój voucher czeka w skrzynce', body: 'Kod do zamka: ' + code + '. ' + (viaSms ? 'Jak odebrać, napisałam Ci w SMS-ie.' : 'Przekręć gałkę w prawo, weź kopertę ze swoim imieniem i przestaw zamek na inną liczbę.') };
+    return { title: 'Twój voucher czeka w skrzynce', body: 'Kod do zamka: ' + code + '. ' + (viaSms ? 'Jak odebrać, napisałam Ci w SMS-ie.' : 'Przekręć gałkę w prawo, weź kopertę ze swoim imieniem i przestaw zamek na inną liczbę.') };
   }
 
   function openPickupMsg(order, mode) {
