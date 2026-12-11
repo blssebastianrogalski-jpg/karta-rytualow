@@ -234,13 +234,6 @@
     return /^(0048|48)?[1-9]\d{8}$/.test(d);
   };
   const isVoucherItem = (it) => /voucher/i.test(it.name) && !/koperta/i.test(it.name);
-  // „Voucher Head SPA Premium – Reset Zmysłów” → „Head SPA Premium – Reset Zmysłów”; kwotowy: „Voucher kwotowy - 200 zł” → „kwotowy na 200 zł”
-  const voucherTitle = (name) => {
-    let n = String(name || '').replace(/\s*\((papierowy|elektroniczny)[^)]*\)\s*/i, ' ').replace(/^\s*voucher\s+(na\s+)?/i, '').trim();
-    const amount = n.match(/^kwotowy\s*[-–:]\s*(.+)$/i);
-    if (amount) n = 'kwotowy na ' + amount[1];
-    return n;
-  };
   const pickupItems = (o) => (o.items || []).map((it) => esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') +
     ((it.codes || []).length ? ' <span class="small">(kod ' + esc(it.codes.join(', ')) + ')</span>' : '')).join('<br>');
   const pickupWhen = (iso) => iso ? new Date(iso).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : '';
@@ -323,31 +316,25 @@
     });
   }
 
-  // Treść wiadomości. o: { pani, greet, code, first }
+  // Treść wiadomości (krótka: bez nazwy vouchera i adresu, klientka zna je z zamówienia). o: { pani, greet, code, first }
   function pickupText(order, mode, o) {
     const items = (order.items || []).filter(isVoucherItem);
-    const n = items.reduce((a, it) => a + (it.qty || 1), 0) || 1;
-    const many = n > 1;
-    const label = (it) => { const t = voucherTitle(it.name); return /^kwotowy/i.test(t) ? t : '„' + t + '”'; };
-    const P = o.pani ? 'Panią' : 'Pana';
-    const what = many
-      ? 'Vouchery (' + items.map((it) => label(it) + (it.qty > 1 ? ' × ' + it.qty : '')).join(', ') + ')'
-      : 'Voucher ' + (items[0] ? label(items[0]) : '');
+    const many = items.reduce((a, it) => a + (it.qty || 1), 0) > 1;
+    const P = o.pani ? 'Panią' : 'Pana', Pd = o.pani ? 'Pani' : 'Panu';
+    const what = many ? 'Vouchery' : 'Voucher', it = many ? 'je' : 'go';
     const lines = ['Dzień dobry' + (o.greet ? ' ' + o.greet : '') + '.'];
     if (mode === 'gotowy') {
-      lines.push('Dziękuję za zamówienie. ' + what.trim() + (many ? ' są już gotowe i czekają' : ' jest już gotowy i czeka') + ' na ' + P +
-        ' w studiu ' + CFG.STUDIO_NAME + ', ' + CFG.ADDRESS.replace(/,\s*\d{2}-\d{3}\s*Klucze$/, '') + ' w Kluczach.');
-      lines.push('Proszę o SMS lub telefon pod numer ' + CFG.PHONE + ', kiedy będzie ' + (o.pani ? 'Pani' : 'Panu') + ' wygodnie ' + (many ? 'je' : 'go') + ' odebrać. Przygotuję wszystko na ' + (o.pani ? 'Pani' : 'Pana') + ' przyjście.');
+      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' są już gotowe i czekają' : ' jest już gotowy i czeka') + ' na ' + P + ' w studiu. ' +
+        'Proszę o SMS lub telefon pod numer ' + CFG.PHONE + ', kiedy będzie ' + Pd + ' wygodnie ' + it + ' odebrać.');
     } else {
-      const it = many ? 'vouchery' : 'voucher';
-      lines.push('Dziękuję za zamówienie. ' + what.trim() + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce na vouchery przy studiu ' + CFG.STUDIO_NAME +
-        ' (' + CFG.ADDRESS.replace(/,\s*\d{2}-\d{3}\s*Klucze$/, '') + ', Klucze). Można ' + (many ? 'je' : 'go') + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
+      lines.push('Dziękuję za zamówienie. ' + what + (many ? ' czekają' : ' czeka') + ' na ' + P + ' w skrzynce przy studiu. ' +
+        'Można ' + it + ' odebrać bez umawiania się, ' + PICKUP_BOX_HOURS + '.');
       lines.push('Jak odebrać:\n' +
         '1. Proszę ustawić na zamku kod ' + (o.code || '') + '.\n' +
         '2. Przekręcić gałkę w prawo i otworzyć skrzynkę.\n' +
-        '3. Wyjąć ' + it + ' z karteczką z imieniem' + (o.first ? ' „' + o.first + '”' : ' ' + (o.pani ? 'Pani' : 'Pana')) + '. Jeśli w skrzynce jest kilka kopert, proszę wziąć tylko ' + (many ? 'te podpisane' : 'tę podpisaną') + ' tym imieniem.\n' +
+        '3. Wyjąć ' + (many ? 'vouchery' : 'voucher') + ' z karteczką z imieniem' + (o.first ? ' „' + o.first + '”' : ' ' + (o.pani ? 'Pani' : 'Pana')) + '. Jeśli kopert jest kilka, proszę wziąć tylko ' + (many ? 'te' : 'tę') + ' z tym imieniem.\n' +
         '4. Zamknąć skrzynkę i przestawić zamek na dowolną inną liczbę.');
-      lines.push('Gdyby coś było nie tak, jestem pod numerem ' + CFG.PHONE + '.');
+      lines.push('W razie pytań: ' + CFG.PHONE + '.');
     }
     lines.push('Ciepło pozdrawiam,\nJustyna');
     return lines.join('\n\n');

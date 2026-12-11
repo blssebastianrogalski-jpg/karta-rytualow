@@ -5,7 +5,7 @@
 -- Po kliknięciu wychodzi push (gdy kupująca ma kartę z włączonymi powiadomieniami) i SMS (polski numer komórkowy).
 -- Listę zamówień daje fragment kodu w sklepie (wordpress/odbior-voucherow.php), tu zapisuję tylko, komu i kiedy wysłałam wiadomość.
 -- Kod do zamka skrzynki jest w jednym miejscu: booking_settings.voucher_box_code (domyślnie 308), zmienia się go w panelu.
--- Uruchom w Supabase → SQL Editor (można ponownie). Nie kasuje danych.
+-- Uruchom w Supabase → SQL Editor (można ponownie). Nie kasuje danych. Uruchomione 2026-12-11.
 
 alter table public.booking_settings add column if not exists voucher_box_code text not null default '308';
 
