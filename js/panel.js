@@ -2365,6 +2365,11 @@
         <span class="eyebrow">1 · Rytuał lub zadatek</span>
         <div id="rcList"><div class="spinner"></div></div>
       </section>
+      <section style="display:flex;flex-direction:column;gap:10px">
+        <span class="eyebrow">albo · Voucher na kwotę lub na rytuał</span>
+        <div id="rcVouchers"><div class="spinner"></div></div>
+        <p class="small" style="margin:0">Po wybraniu vouchera przejdziesz do sprzedaży: tam płatność (także BLIK kodem), ilość i dane klientki. Sklep wystawi paragon i wyśle voucher PDF na e-mail.</p>
+      </section>
       <section id="rcRest" style="display:flex;flex-direction:column;gap:16px" hidden>
         <section style="display:flex;flex-direction:column;gap:10px">
           <span class="eyebrow">2 · Kwota</span>
@@ -2405,8 +2410,41 @@
     $('#rcIssue').addEventListener('click', issueRc);
     $('#rcReload').addEventListener('click', () => loadRcHistory());
     loadRituals().then(applyRcPre);
+    loadRcVouchers();
     loadRcHistory();
     if (rcPre) fillRcClient(rcPre);
+  }
+
+  // Vouchery w „Wystaw paragon”: ta sama lista co w zakładce „Sprzedaż vouchera”.
+  // Wybór vouchera przenosi do sprzedaży z zaznaczonym voucherem i wpisanymi już danymi klientki.
+  async function loadRcVouchers() {
+    const box = $('#rcVouchers');
+    if (!box) return;
+    if (!vouchers) {
+      try { vouchers = await Api.vouchersList(); } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
+    }
+    if (!box.isConnected) return;
+    if (!vouchers.length) { box.innerHTML = '<p class="small">Sklep nie zwrócił żadnych voucherów.</p>'; return; }
+    box.innerHTML = '<div class="picks" role="list" aria-label="Voucher">' + vouchers.map((v) => `
+      <button type="button" class="pick" data-rcv="${v.id}">
+        <span><span class="pick__name">${esc(v.name)}</span><span class="pick__meta">${v.stamps ? 'pakiet · ' + stampWord(v.stamps) + ' na karcie' : 'voucher'}</span></span>
+        <span class="pick__price">${zl(v.price)}</span>
+      </button>`).join('') + '</div>';
+    box.querySelectorAll('[data-rcv]').forEach((b) => b.addEventListener('click', () => goSellVoucher(+b.dataset.rcv)));
+  }
+
+  function goSellVoucher(productId) {
+    const keep = rc ? { name: rc.name.trim(), email: rc.email.trim(), phone: rc.phone.trim() } : {};
+    if (!pending.get()) {
+      sale = newSale();
+      sale.productId = productId;
+      ['name', 'email', 'phone'].forEach((k) => { if (keep[k]) sale[k] = keep[k]; });
+    } else sale.productId = productId;
+    rcPoll++;
+    closeSheet();
+    tab = 'sale';
+    renderHome();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function fillRcClient(pre) {
