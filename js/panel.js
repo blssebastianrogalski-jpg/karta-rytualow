@@ -2358,6 +2358,7 @@
   // name, phone, card_id = dane klientki
   function openReceipt(pre) {
     rc = newRc();
+    rcVType = null;
     rcPre = pre || null;
     openSheet(bar('Wystaw paragon') + `
       <div id="rcResult"></div>
@@ -2366,9 +2367,13 @@
         <div id="rcList"><div class="spinner"></div></div>
       </section>
       <section style="display:flex;flex-direction:column;gap:10px">
-        <span class="eyebrow">albo · Voucher na kwotę lub na rytuał</span>
-        <div id="rcVouchers"><div class="spinner"></div></div>
-        <p class="small" style="margin:0">Po wybraniu vouchera przejdziesz do sprzedaży: tam płatność (także BLIK kodem), ilość i dane klientki. Sklep wystawi paragon i wyśle voucher PDF na e-mail.</p>
+        <span class="eyebrow">albo · Voucher</span>
+        <div class="pay" id="rcVType" role="radiogroup" aria-label="Rodzaj vouchera">
+          <button type="button" role="radio" data-vtype="rytual" aria-checked="false">Na rytuał</button>
+          <button type="button" role="radio" data-vtype="kwota" aria-checked="false">Kwotowy</button>
+          <button type="button" role="radio" data-vtype="pakiet" aria-checked="false">Na pakiet</button>
+        </div>
+        <div id="rcVouchers"></div>
       </section>
       <section id="rcRest" style="display:flex;flex-direction:column;gap:16px" hidden>
         <section style="display:flex;flex-direction:column;gap:10px">
@@ -2409,27 +2414,44 @@
     bindRcHints();
     $('#rcIssue').addEventListener('click', issueRc);
     $('#rcReload').addEventListener('click', () => loadRcHistory());
+    sheetIn.querySelectorAll('[data-vtype]').forEach((b) => b.addEventListener('click', () => pickVType(b.dataset.vtype)));
     loadRituals().then(applyRcPre);
-    loadRcVouchers();
     loadRcHistory();
     if (rcPre) fillRcClient(rcPre);
   }
 
-  // Vouchery w „Wystaw paragon”: ta sama lista co w zakładce „Sprzedaż vouchera”.
-  // Wybór vouchera przenosi do sprzedaży z zaznaczonym voucherem i wpisanymi już danymi klientki.
-  async function loadRcVouchers() {
+  // Vouchery w „Wystaw paragon”: trzy rodzaje.
+  // Na rytuał i na pakiet: lista voucherów ze sklepu (ta sama co w „Sprzedaży vouchera”), wybór przenosi do sprzedaży.
+  // Kwotowy: wariant „Dowolna kwota” z listy rytuałów (fragment paragon-za-rytual.php), kwotę wpisujesz tutaj.
+  let rcVType = null;
+  const vKind = (v) => /kwotow/i.test(v.name) ? 'kwota' : (v.stamps || /pakiet|\d+\s*wizyt/i.test(v.name)) ? 'pakiet' : 'rytual';
+  const vHidden = (v) => /inpost|koperta|zadatek/i.test(v.name);
+  function markVType() { sheetIn.querySelectorAll('[data-vtype]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.vtype === rcVType))); }
+
+  async function pickVType(type) {
+    rcVType = type;
+    markVType();
     const box = $('#rcVouchers');
     if (!box) return;
+    if (type === 'kwota') {
+      const v = (rituals || []).find((r) => r.voucher);
+      if (!v) { box.innerHTML = '<p class="error">Sklep nie zwrócił vouchera na dowolną kwotę. Sprawdź, czy fragment kodu „Paragon za rytuał” jest zaktualizowany.</p>'; return; }
+      box.innerHTML = '<p class="small" style="margin:0">Wpisz kwotę vouchera niżej. Sklep wystawi paragon i wyśle voucher PDF na e-mail klientki, tak jak przy zakupie w sklepie.</p>';
+      selectRc(v.id);
+      const a = $('#rcAmount'); if (a) setTimeout(() => a.focus(), 300);
+      return;
+    }
+    box.innerHTML = '<div class="spinner"></div>';
     if (!vouchers) {
       try { vouchers = await Api.vouchersList(); } catch (e) { box.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; return; }
     }
-    if (!box.isConnected) return;
-    if (!vouchers.length) { box.innerHTML = '<p class="small">Sklep nie zwrócił żadnych voucherów.</p>'; return; }
-    box.innerHTML = '<div class="picks" role="list" aria-label="Voucher">' + vouchers.map((v) => `
+    if (!box.isConnected || rcVType !== type) return;
+    const list = vouchers.filter((v) => !vHidden(v) && vKind(v) === type);
+    box.innerHTML = !list.length ? '<p class="small">Sklep nie zwrócił takich voucherów.</p>' : '<div class="picks" role="list" aria-label="Voucher">' + list.map((v) => `
       <button type="button" class="pick" data-rcv="${v.id}">
-        <span><span class="pick__name">${esc(v.name)}</span><span class="pick__meta">${v.stamps ? 'pakiet · ' + stampWord(v.stamps) + ' na karcie' : 'voucher'}</span></span>
+        <span><span class="pick__name">${esc(v.name)}</span>${v.stamps ? '<span class="pick__meta">' + stampWord(v.stamps) + ' na karcie</span>' : ''}</span>
         <span class="pick__price">${zl(v.price)}</span>
-      </button>`).join('') + '</div>';
+      </button>`).join('') + '</div><p class="small" style="margin:0">Po wybraniu przejdziesz do sprzedaży vouchera: płatność (także BLIK kodem), ilość i dane klientki. Sklep wystawi paragon i wyśle voucher PDF na e-mail.</p>';
     box.querySelectorAll('[data-rcv]').forEach((b) => b.addEventListener('click', () => goSellVoucher(+b.dataset.rcv)));
   }
 
@@ -2471,28 +2493,35 @@
     }
     if (!box.isConnected) return;
     if (!rituals.length) { box.innerHTML = '<p class="small">Sklep nie zwrócił żadnego rytuału.</p>'; return; }
-    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Rytuał">' + rituals.map((r) => `
+    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Rytuał">' + rituals.filter((r) => !r.voucher).map((r) => `
       <button type="button" class="pick" role="radio" data-rc="${r.id}" aria-checked="false">
         <span><span class="pick__name">${esc(r.name)}</span>${r.deposit ? '<span class="pick__meta">wpisujesz kwotę zadatku</span>' : ''}</span>
         <span class="pick__price">${r.deposit ? 'dowolna' : zl(r.price)}</span>
       </button>`).join('') + '</div>';
     box.querySelectorAll('[data-rc]').forEach((b) => b.addEventListener('click', () => {
-      const first = !rc.productId;
-      const wasDeposit = !!(rcRitual() || {}).deposit;
-      rc.productId = +b.dataset.rc;
-      const r = rcRitual();
-      if (r.deposit) { rc.off = null; rc.minus = 0; if (!wasDeposit) rc.amount = ''; }
-      else if (rc.minus) rc.off = rc.off == null || wasDeposit ? 0 : rc.off;
-      else rc.off = rc.off == null || wasDeposit ? 0 : rc.off;
-      setRcAmount();
-      if (r.deposit && !first) { const a = $('#rcAmount'); if (a) a.focus(); }
-      if (first) { $('#rcRest').hidden = false; $('#rcRest').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      if (rcVType) { rcVType = null; markVType(); const vb = $('#rcVouchers'); if (vb) vb.innerHTML = ''; }
+      selectRc(+b.dataset.rc);
     }));
+  }
+
+  // Zadatek i voucher kwotowy: kwota wpisywana ręcznie, bez rabatów.
+  const rcFree = (r) => !!(r && (r.deposit || r.voucher));
+  function selectRc(id) {
+    const first = !rc.productId;
+    const prev = rcRitual();
+    const wasFree = rcFree(prev);
+    rc.productId = id;
+    const r = rcRitual();
+    if (rcFree(r)) { rc.off = null; rc.minus = 0; if (!wasFree || prev.id !== r.id) rc.amount = ''; }
+    else rc.off = rc.off == null || wasFree ? 0 : rc.off;
+    setRcAmount();
+    if (rcFree(r) && !first) { const a = $('#rcAmount'); if (a) a.focus(); }
+    if (first) { $('#rcRest').hidden = false; $('#rcRest').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 
   function setRcAmount() {
     const r = rcRitual();
-    if (r && !r.deposit && rc.off != null) rc.amount = Math.max(Math.round(r.price * (100 - rc.off)) / 100 - (rc.minus || 0), 0).toFixed(2).replace('.', ',');
+    if (r && !rcFree(r) && rc.off != null) rc.amount = Math.max(Math.round(r.price * (100 - rc.off)) / 100 - (rc.minus || 0), 0).toFixed(2).replace('.', ',');
     const el = $('#rcAmount'); if (el) el.value = rc.amount;
     updateRc();
   }
@@ -2504,11 +2533,13 @@
     sheetIn.querySelectorAll('[data-rcpay]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.rcpay === rc.payment)));
     const amount = toAmount(rc.amount);
     const t = $('#rcTotal'); if (t) t.textContent = r && amount ? zl(amount) : '—';
-    const dep = !!(r && r.deposit);
+    const dep = rcFree(r);
+    const vou = !!(r && r.voucher);
     const offBox = $('#rcOff'); if (offBox) offBox.hidden = dep;
-    const lab = sheetIn.querySelector('label[for="rcAmount"]'); if (lab) lab.textContent = dep ? 'Kwota zadatku (zł)' : 'Do zapłaty (zł)';
+    const lab = sheetIn.querySelector('label[for="rcAmount"]'); if (lab) lab.textContent = vou ? 'Kwota vouchera (zł)' : dep ? 'Kwota zadatku (zł)' : 'Do zapłaty (zł)';
     const info = $('#rcOffInfo');
     if (info) info.textContent = rc.minus && !dep ? (r ? 'Cena ' + zl(r.price) + (rc.off ? ' z rabatem −' + rc.off + '%' : '') + ' minus wpłacony zadatek ' + zl(rc.minus) + ' = ' + zl(amount) + '. Na paragonie różnica do ceny pokaże się jako rabat.' : 'Wybierz rytuał. Od ceny odejmij zadatek ' + zl(rc.minus) + '.')
+      : vou ? 'Na paragonie: „Voucher kwotowy' + (amount ? ' ' + zl(amount) : '') + '”. Voucher PDF pójdzie na e-mail klientki. Najwyżej ' + zl(r.max) + '.'
       : dep ? 'Na paragonie: „' + r.name + '”. Przy rytuale wystawiasz paragon już tylko na resztę kwoty.'
       : r && amount && amount < r.price ? `Na paragonie: ${r.name} ${zl(r.price)} i rabat ${zl(r.price - amount)}.` : '−15% za 5. rytuał, −20% w urodziny, −30% za 10. rytuał.';
     const box = $('#rcPayInfo');
@@ -2556,14 +2587,14 @@
     err.hidden = true;
     const amount = toAmount(rc.amount);
     const name = rc.name.trim(), email = rc.email.trim().toLowerCase(), phone = rc.phone.trim();
-    const problem = !r ? 'Wybierz rytuał lub zadatek.' : !(amount >= 1) ? (r.deposit ? 'Wpisz kwotę zadatku.' : 'Wpisz kwotę.')
-      : r.deposit && r.max && amount > r.max ? 'Zadatek może mieć najwyżej ' + zl(r.max) + '.'
-      : !r.deposit && amount > r.price ? 'Kwota nie może być wyższa niż cena rytuału (' + zl(r.price) + ').'
+    const problem = !r ? 'Wybierz rytuał, zadatek lub voucher.' : !(amount >= 1) ? (r.voucher ? 'Wpisz kwotę vouchera.' : r.deposit ? 'Wpisz kwotę zadatku.' : 'Wpisz kwotę.')
+      : rcFree(r) && r.max && amount > r.max ? (r.voucher ? 'Voucher' : 'Zadatek') + ' może mieć najwyżej ' + zl(r.max) + '.'
+      : !rcFree(r) && amount > r.price ? 'Kwota nie może być wyższa niż cena rytuału (' + zl(r.price) + ').'
       : !rc.payment ? 'Wybierz sposób płatności.' : rc.payment === 'blik_telefon' && !rc.transferOk ? 'Zaznacz, że przelew BLIK dotarł na konto.'
       : name.length < 2 ? 'Wpisz imię i nazwisko.' : email && !EMAIL_RE.test(email) ? 'Sprawdź e-mail albo zostaw to pole puste.' : '';
     if (problem) { err.textContent = problem; err.hidden = false; return; }
     const payLabel = RC_PAY.find((x) => x[0] === rc.payment)[1].toLowerCase();
-    if (!(await UI.ask(`Wystawić paragon fiskalny na ${zl(amount)}? ${r.deposit ? 'Zadatek na poczet rezerwacji terminu' : r.name + (rc.minus ? ' (po odliczeniu zadatku ' + zl(rc.minus) + ')' : '')}, płatność: ${payLabel}. ${email ? 'E-paragon pójdzie na ' + email + '.' : 'Bez e-maila: wydrukuje się tylko paragon na kasie.'}`, 'Wystaw paragon'))) return;
+    if (!(await UI.ask(`Wystawić paragon fiskalny na ${zl(amount)}? ${r.voucher ? 'Voucher kwotowy ' + zl(amount) : r.deposit ? 'Zadatek na poczet rezerwacji terminu' : r.name + (rc.minus ? ' (po odliczeniu zadatku ' + zl(rc.minus) + ')' : '')}, płatność: ${payLabel}. ${email ? (r.voucher ? 'Voucher PDF i e-paragon' : 'E-paragon') + ' pójdzie na ' + email + '.' : r.voucher ? 'Bez e-maila: paragon wydrukuje się na kasie, a voucher PDF trafi na adres sklepu.' : 'Bez e-maila: wydrukuje się tylko paragon na kasie.'}`, 'Wystaw paragon'))) return;
     const btn = $('#rcIssue');
     btn.disabled = true;
     btn.textContent = 'Wysyłam do sklepu…';
@@ -2573,11 +2604,12 @@
         product_id: r.id, amount, payment: rc.payment, name, email: email || undefined, phone: phone || undefined
       });
       showRcResult(res);
-      if (rcPre && rcPre.alertId && rc.minus && !r.deposit) {
+      if (rcPre && rcPre.alertId && rc.minus && !rcFree(r)) {
         Api.riskAlertDepositSettle(rcPre.alertId).then(() => { loadPlan(); loadRisks(); }).catch(() => {});
         rcPre = null;
       }
       rc = newRc();
+      rcVType = null; markVType(); { const vb = $('#rcVouchers'); if (vb) vb.innerHTML = ''; }
       sheetIn.querySelectorAll('#rcAmount, #rcName, #rcEmail, #rcPhone').forEach((x) => { x.value = ''; });
       $('#rcRest').hidden = true;
       updateRc();
