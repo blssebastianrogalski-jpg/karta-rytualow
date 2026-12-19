@@ -41,18 +41,19 @@ defined( 'TCTD_PARAGON_VOUCHER_MAX' ) || define( 'TCTD_PARAGON_VOUCHER_MAX', 500
 // Lista startowa (cennik z Booksy, listopad 2026). Używana tylko, gdy kategoria jest pusta.
 function tctd_paragon_defaults() {
 	return array(
-		array( 'Kobido UP®', 200 ),
-		array( 'Master Kobido UP®', 280 ),
+		array( 'Kobido UP®', 220 ),
+		array( 'Master Kobido UP®', 300 ),
+		array( 'SeiKao® – Rytuał Harmonii Twarzy', 210 ),
 		array( 'Head SPA Premium', 350 ),
 		array( 'Access Bars®', 150 ),
 		array( 'Refleksologia Stóp Premium', 150 ),
-		array( 'Masaż relaksacyjny 60 min', 150 ),
-		array( 'Masaż relaksacyjny 90 min', 190 ),
-		array( 'Masaż aromaterapeutyczny 60 min', 180 ),
-		array( 'Masaż aromaterapeutyczny 90 min', 230 ),
-		array( 'Masaż gorącą świecą', 190 ),
-		array( 'Masaż głowy, karku i obręczy barkowej', 130 ),
-		array( 'Ukojenie dla Żuchwy i Twarzy', 190 ),
+		array( 'Masaż relaksacyjny 60 min', 170 ),
+		array( 'Masaż relaksacyjny 90 min', 210 ),
+		array( 'Masaż aromaterapeutyczny 60 min', 200 ),
+		array( 'Masaż aromaterapeutyczny 90 min', 250 ),
+		array( 'Masaż gorącą świecą', 210 ),
+		array( 'Masaż głowy, karku i obręczy barkowej', 150 ),
+		array( 'Ukojenie dla Żuchwy i Twarzy', 210 ),
 	);
 }
 
@@ -354,15 +355,29 @@ function tctd_paragon_issue( WP_REST_Request $req ) {
 }
 
 // Przy paragonie za rytuał klientka dostaje tylko e-paragon, bez maili „Twoje zamówienie”.
-// Przy voucherze z e-mailem klientki mail „Zamówienie zrealizowane” zostaje (może nieść voucher PDF, jak w sklepie).
+// Przy voucherze z e-mailem klientki maile „Zamówienie w trakcie realizacji” / „zrealizowane” zostają
+// (jak przy zakupie w sklepie, mogą nieść voucher PDF).
 foreach ( array( 'customer_processing_order', 'customer_completed_order', 'customer_on_hold_order', 'new_order' ) as $tctd_mail ) {
 	add_filter( 'woocommerce_email_enabled_' . $tctd_mail, function ( $enabled, $order ) use ( $tctd_mail ) {
 		if ( ! ( $order instanceof WC_Order ) || ! $order->get_meta( TCTD_PARAGON_META ) ) {
 			return $enabled;
 		}
-		if ( $tctd_mail === 'customer_completed_order' && $order->get_meta( '_tctd_paragon_voucher' ) && ! $order->get_meta( '_tctd_paragon_bez_maila' ) ) {
+		if ( in_array( $tctd_mail, array( 'customer_processing_order', 'customer_completed_order' ), true ) && $order->get_meta( '_tctd_paragon_voucher' ) && ! $order->get_meta( '_tctd_paragon_bez_maila' ) ) {
 			return $enabled;
 		}
 		return false;
 	}, 20, 2 );
 }
+
+
+// SeiKao® w kasie: 210 zł w grudniu 2026, od 1.01.2027 automatycznie 250 zł (3.12.2026).
+add_action( 'init', function () {
+	if ( get_option( 'tctd_paragon_seikao_250' ) || ! function_exists( 'wc_get_product_id_by_sku' ) ) { return; }
+	if ( time() < ( new DateTime( '2027-01-01 00:00', new DateTimeZone( 'Europe/Warsaw' ) ) )->getTimestamp() ) { return; }
+	$id = wc_get_product_id_by_sku( 'rytual-seikao' );
+	if ( $id && ( $p = wc_get_product( $id ) ) && (float) $p->get_regular_price() === 210.0 ) { $p->set_regular_price( '250' ); $p->save(); }
+	// zadatek SeiKao (wariant produktu 770): 50% nowej ceny
+	$z = wc_get_product( 993 );
+	if ( $z && (float) $z->get_regular_price() === 105.0 ) { $z->set_regular_price( '125' ); $z->save(); wc_delete_product_transients( 770 ); }
+	update_option( 'tctd_paragon_seikao_250', 1, false );
+}, 30 );
