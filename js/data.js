@@ -1177,6 +1177,14 @@
         return { sms, push: !!card, card: card ? card.id : null };
       }),
       pickupEmail: (orderId) => run(() => { guard(); const db = load(); const x = (db.pickups || []).find((y) => y.order_id === orderId); if (x) x.email = true; save(db); }),
+      pickupsHidden: () => run(() => { guard(); return (load().pickupsHidden || []).slice(); }),
+      pickupHide: (orderId, hide) => run(() => {
+        guard();
+        const db = load();
+        db.pickupsHidden = (db.pickupsHidden || []).filter((x) => x !== orderId);
+        if (hide !== false) db.pickupsHidden.push(orderId);
+        save(db);
+      }),
       boxCode: () => run(() => { guard(); return load().boxCode || '308'; }),
       boxCodeSet: (code) => run(() => {
         guard();
@@ -1449,6 +1457,8 @@
       pickupSend: (p) => rpc('voucher_pickup_send', { p_order: p.order_id, p_number: p.order_number || null, p_name: p.name || null,
         p_phone: p.phone || null, p_mode: p.mode, p_sms: p.sms, p_push_title: p.push_title || null, p_push_body: p.push_body || null }),
       pickupEmail: (orderId) => rpc('voucher_pickup_email', { p_order: orderId }),
+      pickupsHidden: () => rpc('voucher_pickups_hidden', {}),
+      pickupHide: (orderId, hide) => rpc('voucher_pickup_hide', { p_order: orderId, p_hide: hide !== false }),
       boxCode: () => rpc('voucher_box_code', {}),
       boxCodeSet: (code) => rpc('voucher_box_code_set', { p_code: code }),
       booksyStatus: () => rpc('booksy_status', {}),
