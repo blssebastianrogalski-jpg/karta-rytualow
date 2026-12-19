@@ -15,6 +15,8 @@
  * Adresy (prefiks /wp-json/tctd/v1/paragon):
  *   GET  /rytualy        lista rytuałów z cenami (produkty z kategorii „Rytuały – paragon”)
  *                        i na końcu pozycja „Zadatek na poczet rezerwacji terminu” (deposit: true, kwota dowolna)
+ *                        oraz „Voucher kwotowy – dowolna kwota” (voucher: true, kwota dowolna): wariant „Dowolna kwota”
+ *                        produktu „Voucher kwotowy” ze sklepu, więc wtyczka voucherów PDF wysyła voucher jak przy zakupie w sklepie
  *   POST /               { client_ref, product_id, amount, payment, name, email?, phone? }
  *   GET  /{order_id}     status paragonu
  *   GET  /historia       ostatnie paragony za rytuały
@@ -33,22 +35,25 @@ defined( 'TCTD_PARAGON_CAT' ) || define( 'TCTD_PARAGON_CAT', 'rytualy-paragon' )
 defined( 'TCTD_PARAGON_META' ) || define( 'TCTD_PARAGON_META', '_tctd_paragon_rytual' );
 defined( 'TCTD_PARAGON_DEPOSIT_SKU' ) || define( 'TCTD_PARAGON_DEPOSIT_SKU', 'zadatek-rezerwacja' );
 defined( 'TCTD_PARAGON_DEPOSIT_MAX' ) || define( 'TCTD_PARAGON_DEPOSIT_MAX', 2000 ); // najwyższy zadatek w zł
+defined( 'TCTD_PARAGON_VOUCHER_ID' ) || define( 'TCTD_PARAGON_VOUCHER_ID', 964 ); // wariant „Dowolna kwota” produktu „Voucher kwotowy” (406)
+defined( 'TCTD_PARAGON_VOUCHER_MAX' ) || define( 'TCTD_PARAGON_VOUCHER_MAX', 5000 ); // najwyższa kwota vouchera w zł
 
 // Lista startowa (cennik z Booksy, listopad 2026). Używana tylko, gdy kategoria jest pusta.
 function tctd_paragon_defaults() {
 	return array(
-		array( 'Kobido UP®', 200 ),
-		array( 'Master Kobido UP®', 280 ),
+		array( 'Kobido UP®', 220 ),
+		array( 'Master Kobido UP®', 300 ),
+		array( 'SeiKao® – Rytuał Harmonii Twarzy', 210 ),
 		array( 'Head SPA Premium', 350 ),
 		array( 'Access Bars®', 150 ),
 		array( 'Refleksologia Stóp Premium', 150 ),
-		array( 'Masaż relaksacyjny 60 min', 150 ),
-		array( 'Masaż relaksacyjny 90 min', 190 ),
-		array( 'Masaż aromaterapeutyczny 60 min', 180 ),
-		array( 'Masaż aromaterapeutyczny 90 min', 230 ),
-		array( 'Masaż gorącą świecą', 190 ),
-		array( 'Masaż głowy, karku i obręczy barkowej', 130 ),
-		array( 'Ukojenie dla Żuchwy i Twarzy', 190 ),
+		array( 'Masaż relaksacyjny 60 min', 170 ),
+		array( 'Masaż relaksacyjny 90 min', 210 ),
+		array( 'Masaż aromaterapeutyczny 60 min', 200 ),
+		array( 'Masaż aromaterapeutyczny 90 min', 250 ),
+		array( 'Masaż gorącą świecą', 210 ),
+		array( 'Masaż głowy, karku i obręczy barkowej', 150 ),
+		array( 'Ukojenie dla Żuchwy i Twarzy', 210 ),
 	);
 }
 
@@ -169,6 +174,16 @@ function tctd_paragon_is_deposit( $product ) {
 	return $product && $product->get_sku() === TCTD_PARAGON_DEPOSIT_SKU;
 }
 
+// Voucher na dowolną kwotę: ten sam wariant, który kupują klientki w sklepie (z polem na kwotę).
+function tctd_paragon_voucher_product() {
+	$p = wc_get_product( (int) TCTD_PARAGON_VOUCHER_ID );
+	return ( $p && $p->is_type( 'variation' ) && $p->get_status() !== 'trash' ) ? $p : null;
+}
+
+function tctd_paragon_is_voucher( $product ) {
+	return $product && (int) $product->get_id() === (int) TCTD_PARAGON_VOUCHER_ID;
+}
+
 function tctd_paragon_list() {
 	$out = array();
 	foreach ( tctd_paragon_products() as $p ) {
@@ -180,6 +195,10 @@ function tctd_paragon_list() {
 	$dep = tctd_paragon_deposit_product();
 	if ( $dep ) {
 		$out[] = array( 'id' => $dep->get_id(), 'name' => $dep->get_name(), 'price' => 0, 'deposit' => true, 'max' => TCTD_PARAGON_DEPOSIT_MAX );
+	}
+	$vou = tctd_paragon_voucher_product();
+	if ( $vou ) {
+		$out[] = array( 'id' => $vou->get_id(), 'name' => 'Voucher kwotowy – dowolna kwota', 'price' => 0, 'voucher' => true, 'max' => TCTD_PARAGON_VOUCHER_MAX );
 	}
 	return $out;
 }
@@ -208,6 +227,7 @@ function tctd_paragon_row( WC_Order $order ) {
 		'total'        => (float) $order->get_total(),
 		'payment'      => (string) $order->get_meta( '_tctd_paragon_payment' ),
 		'deposit'      => (bool) $order->get_meta( '_tctd_paragon_zadatek' ),
+		'voucher'      => (bool) $order->get_meta( '_tctd_paragon_voucher' ),
 		'name'         => trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
 		'email'        => $order->get_meta( '_tctd_paragon_bez_maila' ) ? '' : $order->get_billing_email(),
 	), tctd_paragon_receipt( $order ) );
@@ -250,15 +270,18 @@ function tctd_paragon_issue( WP_REST_Request $req ) {
 		return new WP_Error( 'tctd_400', 'Brak identyfikatora paragonu.', array( 'status' => 400 ) );
 	}
 	$product = wc_get_product( $pid );
-	if ( ! $product || ! has_term( TCTD_PARAGON_CAT, 'product_cat', $pid ) ) {
+	$voucher = tctd_paragon_is_voucher( $product );
+	if ( ! $product || ( ! $voucher && ! has_term( TCTD_PARAGON_CAT, 'product_cat', $pid ) ) ) {
 		return new WP_Error( 'tctd_400', 'Wybierz rytuał z listy.', array( 'status' => 400 ) );
 	}
 	$deposit = tctd_paragon_is_deposit( $product );
-	$price   = $deposit ? (float) TCTD_PARAGON_DEPOSIT_MAX : (float) $product->get_regular_price();
+	$price   = $voucher ? (float) TCTD_PARAGON_VOUCHER_MAX : ( $deposit ? (float) TCTD_PARAGON_DEPOSIT_MAX : (float) $product->get_regular_price() );
 	if ( $amount < 1 || $amount > $price ) {
-		return new WP_Error( 'tctd_400', $deposit
+		return new WP_Error( 'tctd_400', $voucher
+			? 'Voucher musi mieć od 1 zł do ' . wc_format_decimal( $price, 0 ) . ' zł.'
+			: ( $deposit
 			? 'Zadatek musi być od 1 zł do ' . wc_format_decimal( $price, 0 ) . ' zł.'
-			: 'Kwota musi być od 1 zł do ceny rytuału (' . wc_format_decimal( $price, 2 ) . ' zł).', array( 'status' => 400 ) );
+			: 'Kwota musi być od 1 zł do ceny rytuału (' . wc_format_decimal( $price, 2 ) . ' zł).' ), array( 'status' => 400 ) );
 	}
 	if ( ! isset( $payments[ $payment ] ) ) {
 		return new WP_Error( 'tctd_400', 'Wybierz sposób płatności.', array( 'status' => 400 ) );
@@ -291,7 +314,15 @@ function tctd_paragon_issue( WP_REST_Request $req ) {
 		return new WP_Error( 'tctd_500', 'Nie udało się utworzyć zamówienia.', array( 'status' => 500 ) );
 	}
 	// Cena regularna rytuału zostaje na pozycji, a niższa kwota pokaże się na paragonie jako rabat.
-	$order->add_product( $product, 1, array( 'subtotal' => $amount, 'total' => $amount ) );
+	// Voucher: kwota vouchera jest ceną pozycji (jak po wpisaniu kwoty w sklepie), z niej wtyczka liczy wartość vouchera.
+	$item_id = $order->add_product( $product, 1, array( 'subtotal' => $amount, 'total' => $amount ) );
+	if ( $voucher && $item_id ) {
+		$item = $order->get_item( $item_id );
+		if ( $item ) {
+			$item->set_name( 'Voucher kwotowy ' . wc_format_decimal( $amount, 2 ) . ' zł' );
+			$item->save();
+		}
+	}
 	$order->set_billing_first_name( $parts[0] );
 	$order->set_billing_last_name( $parts[1] ?? '' );
 	$order->set_billing_email( $email );
@@ -309,8 +340,11 @@ function tctd_paragon_issue( WP_REST_Request $req ) {
 	if ( $deposit ) {
 		$order->update_meta_data( '_tctd_paragon_zadatek', '1' );
 	}
+	if ( $voucher ) {
+		$order->update_meta_data( '_tctd_paragon_voucher', '1' );
+	}
 	$order->calculate_totals( false );
-	$order->add_order_note( ( $deposit ? 'Paragon za zadatek na poczet rezerwacji terminu wystawiony z panelu studia.' : 'Paragon za rytuał wystawiony z panelu studia.' )
+	$order->add_order_note( ( $voucher ? 'Voucher kwotowy (dowolna kwota) sprzedany z panelu studia.' : ( $deposit ? 'Paragon za zadatek na poczet rezerwacji terminu wystawiony z panelu studia.' : 'Paragon za rytuał wystawiony z panelu studia.' ) )
 		. ( $no_mail ? ' Klientka bez e-maila: e-paragon (kopia) na adres sklepu.' : '' ) );
 	$order->save();
 
@@ -321,8 +355,29 @@ function tctd_paragon_issue( WP_REST_Request $req ) {
 }
 
 // Przy paragonie za rytuał klientka dostaje tylko e-paragon, bez maili „Twoje zamówienie”.
+// Przy voucherze z e-mailem klientki maile „Zamówienie w trakcie realizacji” / „zrealizowane” zostają
+// (jak przy zakupie w sklepie, mogą nieść voucher PDF).
 foreach ( array( 'customer_processing_order', 'customer_completed_order', 'customer_on_hold_order', 'new_order' ) as $tctd_mail ) {
-	add_filter( 'woocommerce_email_enabled_' . $tctd_mail, function ( $enabled, $order ) {
-		return ( $order instanceof WC_Order && $order->get_meta( TCTD_PARAGON_META ) ) ? false : $enabled;
+	add_filter( 'woocommerce_email_enabled_' . $tctd_mail, function ( $enabled, $order ) use ( $tctd_mail ) {
+		if ( ! ( $order instanceof WC_Order ) || ! $order->get_meta( TCTD_PARAGON_META ) ) {
+			return $enabled;
+		}
+		if ( in_array( $tctd_mail, array( 'customer_processing_order', 'customer_completed_order' ), true ) && $order->get_meta( '_tctd_paragon_voucher' ) && ! $order->get_meta( '_tctd_paragon_bez_maila' ) ) {
+			return $enabled;
+		}
+		return false;
 	}, 20, 2 );
 }
+
+
+// SeiKao® w kasie: 210 zł w grudniu 2026, od 1.01.2027 automatycznie 250 zł (3.12.2026).
+add_action( 'init', function () {
+	if ( get_option( 'tctd_paragon_seikao_250' ) || ! function_exists( 'wc_get_product_id_by_sku' ) ) { return; }
+	if ( time() < ( new DateTime( '2027-01-01 00:00', new DateTimeZone( 'Europe/Warsaw' ) ) )->getTimestamp() ) { return; }
+	$id = wc_get_product_id_by_sku( 'rytual-seikao' );
+	if ( $id && ( $p = wc_get_product( $id ) ) && (float) $p->get_regular_price() === 210.0 ) { $p->set_regular_price( '250' ); $p->save(); }
+	// zadatek SeiKao (wariant produktu 770): 50% nowej ceny
+	$z = wc_get_product( 993 );
+	if ( $z && (float) $z->get_regular_price() === 105.0 ) { $z->set_regular_price( '125' ); $z->save(); wc_delete_product_transients( 770 ); }
+	update_option( 'tctd_paragon_seikao_250', 1, false );
+}, 30 );
