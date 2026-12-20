@@ -212,6 +212,8 @@ textarea.input { padding: 12px 14px; min-height: 80px; resize: vertical; }
 
 /* Sprzedaż vouchera */
 .picks { display: flex; flex-direction: column; gap: 8px; }
+.picks__title { margin: 8px 0 -2px; font-size: 11.5px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
+.picks__title:first-child { margin-top: 0; }
 .pick { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); text-align: left; }
 .pick[aria-checked="true"] { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); background: #231C10; }
 .pick__name { display: block; font-size: 15.5px; font-weight: 500; }
