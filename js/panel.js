@@ -225,10 +225,9 @@
   // „Voucher gotowy” zostaje tylko jako nazwa we wcześniejszej historii wysyłek.
   // Wiadomość: push (gdy kupująca ma kartę z powiadomieniami) i SMS; bez polskiego numeru komórkowego: e-mail przez sklep.
   const PICKUP_MODE = { gotowy: 'Voucher gotowy', skrzynka: 'Voucher w skrzynce' };
-  const PICKUP_SHOW_SENT_DAYS = 30;
   // Kiedy można odebrać voucher ze skrzynki (wstawiane do wiadomości „Voucher w skrzynce”)
   const PICKUP_BOX_HOURS = 'od poniedziałku do piątku od 8:00 do 17:00, a w soboty od 9:00 do 13:00'
-  let pickupOrders = [], pickupSent = {}, boxCode = null;
+  let pickupOrders = [], pickupSent = {}, pickupHidden = new Set(), boxCode = null;
   const phonePL = (p) => {
     const raw = String(p || '').trim(), d = raw.replace(/\D/g, '');
     if (raw.startsWith('+')) return /^48[1-9]\d{8}$/.test(d);
@@ -242,9 +241,11 @@
   async function loadPickups() {
     const box = $('#pickups');
     if (!box) return;
-    let sent = [];
+    let sent = [], hidden = [];
     try {
-      [pickupOrders, sent, boxCode] = await Promise.all([Api.pickupOrders(), Api.pickupsSent(), Api.boxCode()]);
+      // lista ręcznie usuniętych: gdy vouchery-odbior-ukryj.sql jeszcze nie uruchomione, okienko działa jak dotąd
+      [pickupOrders, sent, boxCode, hidden] = await Promise.all([Api.pickupOrders(), Api.pickupsSent(), Api.boxCode(),
+        Api.pickupsHidden().catch(() => [])]);
     } catch (e) {
       // przed instalacją fragmentu w sklepie albo przed uruchomieniem vouchery-odbior.sql okienka po prostu nie ma
       if (/nie ma jeszcze fragmentu|could not find the function|schema cache/i.test(e.message || '')) { box.innerHTML = ''; return; }
@@ -256,22 +257,24 @@
     }
     pickupSent = {};
     (sent || []).forEach((s) => { pickupSent[String(s.order_id)] = s; });
-    const open = pickupOrders.filter((o) => !pickupSent[String(o.order_id)]);
-    const since = Date.now() - PICKUP_SHOW_SENT_DAYS * 864e5;
-    const done = pickupOrders.filter((o) => { const s = pickupSent[String(o.order_id)]; return s && new Date(s.sent_at) > since; });
-    if (!open.length && !done.length) { box.innerHTML = ''; return; }
+    pickupHidden = new Set((hidden || []).map((x) => String(x && typeof x === 'object' ? Object.values(x)[0] : x)));
+    // Znika z panelu: zamówienie, do którego wiadomość wyszła (SMS, push albo e-mail), i zamówienie usunięte ręcznie.
+    // Zostaje: gdy po kliknięciu nic nie wyszło (brak numeru, e-maila i powiadomień).
+    const delivered = (s) => !!(s && (s.sms || s.push || s.email));
+    const open = pickupOrders.filter((o) => !delivered(pickupSent[String(o.order_id)]) && !pickupHidden.has(String(o.order_id)));
+    if (!open.length) { box.innerHTML = ''; return; }
     const tel = (p) => String(p || '').replace(/[^\d+]/g, '');
-    const row = (o, i, isDone) => {
+    const row = (o, i) => {
       const s = pickupSent[String(o.order_id)];
-      const via = s ? [s.push && 'push', s.sms && 'SMS', s.email && 'e-mail'].filter(Boolean).join(' i ') : '';
       return `<div style="display:flex;flex-direction:column;gap:4px${i ? ';padding-top:10px;border-top:1px solid var(--line-soft)' : ''}">
         <span class="strong" style="color:var(--text)">${esc(o.name || 'Bez imienia')} <span class="small">· zamówienie nr ${esc(o.order_number)}</span></span>
         <span class="small" style="color:var(--text)">${pickupItems(o)}</span>
         <span class="small" style="color:var(--text-2)">opłacone ${esc(pickupWhen(o.paid_at))}${o.phone ? ' · ' + esc(o.phone) : ' · bez telefonu'}</span>
         ${o.note ? `<span class="small" style="color:var(--text);font-style:italic">„${esc(o.note)}”</span>` : ''}
-        ${s ? `<span class="small gold">${esc(PICKUP_MODE[s.mode])}: wysłane ${esc(pickupWhen(s.sent_at))}${via ? ' (' + esc(via) + ')' : ' (nic nie wyszło)'}${s.sends > 1 ? ', ' + s.sends + ' razy' : ''}</span>` : ''}
+        ${s ? `<span class="small" style="color:var(--danger)">${esc(PICKUP_MODE[s.mode])}: kliknięte ${esc(pickupWhen(s.sent_at))}, ale nic nie wyszło. Zadzwoń albo usuń z listy.</span>` : ''}
         <div class="btn-row" style="margin-top:4px">
-          <button class="btn ${isDone ? 'btn--line' : 'btn--gold'} btn--sm" data-pk="skrzynka" data-order="${o.order_id}">Voucher w skrzynce</button>
+          <button class="btn btn--gold btn--sm" data-pk="skrzynka" data-order="${o.order_id}">Voucher w skrzynce</button>
+          <button class="btn btn--line btn--sm" data-pkhide="${o.order_id}">Usuń z listy</button>
         </div>
         <div class="btn-row">
           ${o.phone ? `<a class="btn btn--ghost btn--sm" href="tel:${esc(tel(o.phone))}">Zadzwoń</a>` : ''}
@@ -280,22 +283,31 @@
       </div>`;
     };
     box.innerHTML = `
-      ${open.length ? `<div class="panel panel--gold" style="padding:14px 16px;gap:10px">
+      <div class="panel panel--gold" style="padding:14px 16px;gap:10px">
         <span class="eyebrow eyebrow--gold">${open.length === 1 ? 'Voucher do odbioru w studiu' : 'Vouchery do odbioru w studiu: ' + open.length}</span>
-        <span class="small" style="color:var(--text-2);margin-top:-4px">Zamówienia ze sklepu z formą papierową i odbiorem osobistym. Gdy voucher jest w skrzynce, kliknij „Voucher w skrzynce”. Przed wysłaniem zobaczysz wiadomość do klientki.</span>
-        ${open.map((o, i) => row(o, i, false)).join('')}
+        <span class="small" style="color:var(--text-2);margin-top:-4px">Zamówienia ze sklepu z formą papierową i odbiorem osobistym. Gdy voucher jest w skrzynce, kliknij „Voucher w skrzynce”. Przed wysłaniem zobaczysz wiadomość do klientki. Po wysłaniu zamówienie zniknie z listy. „Usuń z listy” chowa je bez wysyłania wiadomości.</span>
+        ${open.map((o, i) => row(o, i)).join('')}
         <span class="small" style="color:var(--text-2);padding-top:8px;border-top:1px solid var(--line-soft)">Kod do zamka skrzynki: <b>${esc(boxCode || '')}</b> · <button class="linkbtn" id="pkCode">Zmień</button></span>
-      </div>` : ''}
-      ${done.length ? `<details class="panel" style="padding:14px 16px;gap:8px">
-        <summary class="eyebrow" style="cursor:pointer">Vouchery do odbioru · powiadomione (${PICKUP_SHOW_SENT_DAYS} dni): ${done.length}</summary>
-        <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">${done.map((o, i) => row(o, i, true)).join('')}
-        ${open.length ? '' : `<span class="small" style="color:var(--text-2);padding-top:8px;border-top:1px solid var(--line-soft)">Kod do zamka skrzynki: <b>${esc(boxCode || '')}</b> · <button class="linkbtn" id="pkCode">Zmień</button></span>`}</div>
-      </details>` : ''}`;
+      </div>`;
     box.querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('click', () =>
       openPickupMsg(pickupOrders.find((o) => o.order_id === +b.dataset.order), b.dataset.pk)));
+    box.querySelectorAll('[data-pkhide]').forEach((b) => b.addEventListener('click', () => hidePickup(+b.dataset.pkhide)));
     const codeBtn = $('#pkCode');
     if (codeBtn) codeBtn.addEventListener('click', openBoxCode);
     if (location.hash === '#odbiory') { history.replaceState(null, '', location.pathname); box.scrollIntoView({ block: 'start' }); }
+  }
+
+  async function hidePickup(orderId) {
+    const o = pickupOrders.find((x) => x.order_id === orderId);
+    if (!o) return;
+    if (!(await UI.ask('Usunąć z listy zamówienie nr ' + o.order_number + (o.name ? ' (' + o.name + ')' : '') + '? Nie wyślę żadnej wiadomości, a w sklepie nic się nie zmieni.', 'Usuń z listy'))) return;
+    try {
+      await Api.pickupHide(orderId, true);
+      toast('Usunięte z listy: zamówienie nr ' + o.order_number + '.', 'success');
+      loadPickups();
+    } catch (ex) {
+      toast(/could not find the function|schema cache/i.test(ex.message || '') ? 'Usuwanie z listy zadziała po uruchomieniu SQL vouchery-odbior-ukryj.sql.' : 'Nie udało się usunąć: ' + ex.message, 'error');
+    }
   }
 
   function openBoxCode() {
