@@ -2337,6 +2337,39 @@
   };
   const zl = (n) => Number(n || 0).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł';
   const stampWord = (n) => n + ' ' + UI.plural(n, 'pieczątka', 'pieczątki', 'pieczątek');
+
+  // Listy ze sklepu (rytuały, vouchery) w tej samej kolejności i sekcjach co w Wolnym Okienku.
+  // Sklep zwraca produkty w swojej kolejności, więc układam je po słowach w nazwie.
+  // Reguły sprawdzam po kolei (Master Kobido przed zwykłym Kobido), a pos to miejsce na liście.
+  const SHOP_ORDER = [
+    ['Twarz i naturalny lifting', [[/master\s*kobido/i, 1], [/kobido\s*start/i, 10], [/kobido\s*rytua/i, 11], [/kobido\s*transform/i, 12],
+      [/kobido/i, 0], [/seikao/i, 2], [/żuchw/i, 3]]],
+    ['Rytuały holistyczne', [[/head\s*spa/i, 0], [/access\s*bars/i, 1], [/refleks/i, 2]]],
+    ['Ciało i relaks', [[/aromat.*60/i, 2], [/aromat.*90/i, 3], [/relaksacyjn.*60/i, 0], [/relaksacyjn.*90/i, 1], [/świec/i, 4], [/głow/i, 5]]]
+  ];
+  function shopRank(name) {
+    const n = String(name || '');
+    for (let g = 0; g < SHOP_ORDER.length; g++) {
+      const hit = SHOP_ORDER[g][1].find(([re]) => re.test(n));
+      if (hit) return { group: g, pos: hit[1] };
+    }
+    return { group: SHOP_ORDER.length, pos: 0 };
+  }
+  // items: produkty ze sklepu, row: funkcja rysująca jeden przycisk. Zwraca HTML z nagłówkami sekcji.
+  function groupedPicks(items, row) {
+    const list = items.map((x, i) => ({ x, i, r: shopRank(x.name) }))
+      .sort((a, b) => a.r.group - b.r.group || a.r.pos - b.r.pos || a.i - b.i);
+    let html = '', last = null;
+    list.forEach(({ x, r }) => {
+      if (r.group !== last) {
+        const title = r.group < SHOP_ORDER.length ? SHOP_ORDER[r.group][0] : 'Pozostałe';
+        html += `<span class="picks__title">${esc(title)}</span>`;
+        last = r.group;
+      }
+      html += row(x);
+    });
+    return html;
+  }
   const newSale = () => ({ productId: null, qty: 1, payment: null, transferOk: false, card: null, name: '', email: '', phone: '' });
   let vouchers = null;
   let sale = newSale();
@@ -2459,11 +2492,11 @@
     }
     if (!box.isConnected || rcVType !== type) return;
     const list = vouchers.filter((v) => !vHidden(v) && vKind(v) === type);
-    box.innerHTML = !list.length ? '<p class="small">Sklep nie zwrócił takich voucherów.</p>' : '<div class="picks" role="list" aria-label="Voucher">' + list.map((v) => `
+    box.innerHTML = !list.length ? '<p class="small">Sklep nie zwrócił takich voucherów.</p>' : '<div class="picks" role="list" aria-label="Voucher">' + groupedPicks(list, (v) => `
       <button type="button" class="pick" data-rcv="${v.id}">
         <span><span class="pick__name">${esc(v.name)}</span>${v.stamps ? '<span class="pick__meta">' + stampWord(v.stamps) + ' na karcie</span>' : ''}</span>
         <span class="pick__price">${zl(v.price)}</span>
-      </button>`).join('') + '</div><p class="small" style="margin:0">Po wybraniu przejdziesz do sprzedaży vouchera: płatność (także BLIK kodem), ilość i dane klientki. Sklep wystawi paragon i wyśle voucher PDF na e-mail.</p>';
+      </button>`) + '</div><p class="small" style="margin:0">Po wybraniu przejdziesz do sprzedaży vouchera: płatność (także BLIK kodem), ilość i dane klientki. Sklep wystawi paragon i wyśle voucher PDF na e-mail.</p>';
     box.querySelectorAll('[data-rcv]').forEach((b) => b.addEventListener('click', () => goSellVoucher(+b.dataset.rcv)));
   }
 
@@ -2505,11 +2538,15 @@
     }
     if (!box.isConnected) return;
     if (!rituals.length) { box.innerHTML = '<p class="small">Sklep nie zwrócił żadnego rytuału.</p>'; return; }
-    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Rytuał">' + rituals.filter((r) => !r.voucher).map((r) => `
+    const rcRow = (r) => `
       <button type="button" class="pick" role="radio" data-rc="${r.id}" aria-checked="false">
         <span><span class="pick__name">${esc(r.name)}</span>${r.deposit ? '<span class="pick__meta">wpisujesz kwotę zadatku</span>' : ''}</span>
         <span class="pick__price">${r.deposit ? 'dowolna' : zl(r.price)}</span>
-      </button>`).join('') + '</div>';
+      </button>`;
+    const plain = rituals.filter((r) => !r.voucher && !r.deposit);
+    const deps = rituals.filter((r) => !r.voucher && r.deposit);
+    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Rytuał">' + groupedPicks(plain, rcRow) +
+      (deps.length ? '<span class="picks__title">Zadatek</span>' + deps.map(rcRow).join('') : '') + '</div>';
     box.querySelectorAll('[data-rc]').forEach((b) => b.addEventListener('click', () => {
       if (rcVType) { rcVType = null; markVType(); const vb = $('#rcVouchers'); if (vb) vb.innerHTML = ''; }
       selectRc(+b.dataset.rc);
@@ -2814,11 +2851,11 @@
     }
     if (!vouchers.length) { box.innerHTML = '<p class="small">Sklep nie zwrócił żadnych voucherów.</p>'; return; }
     if (sale.productId && !vouchers.some((v) => v.id === sale.productId)) sale.productId = null;
-    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Voucher">' + vouchers.map((v) => `
+    box.innerHTML = '<div class="picks" role="radiogroup" aria-label="Voucher">' + groupedPicks(vouchers, (v) => `
       <button type="button" class="pick" role="radio" data-v="${v.id}" aria-checked="false">
         <span><span class="pick__name">${esc(v.name)}</span>${v.stamps ? `<span class="pick__meta">pakiet · ${stampWord(v.stamps)} na karcie</span>` : ''}</span>
         <span class="pick__price">${zl(v.price)}</span>
-      </button>`).join('') + '</div>';
+      </button>`) + '</div>';
     box.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => { sale.productId = +b.dataset.v; updateSale(); }));
     updateSale();
   }
