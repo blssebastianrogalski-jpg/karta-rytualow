@@ -824,14 +824,18 @@
 
   // zaproszenie: link z kodem karty, wysyłany z telefonu klientki (Messenger, SMS, WhatsApp…)
   async function shareInvite() {
-    const url = new URL('./', location.href).href + '?p=' + encodeURIComponent(card.code);
-    const text = 'Zapraszam Cię do studia ' + CFG.STUDIO_NAME + '. Z mojego polecenia masz −10% na pierwszy rytuał. Załóż kartę rytuałów tutaj:';
+    const base = new URL('./', location.href).href;
+    const url = base + '?p=' + encodeURIComponent(card.code);
+    const howto = base.replace(/^https?:\/\//, '');
+    // link i filmy z instrukcją w samym tekście: tak samo wyglądają w SMS-ie, Messengerze i WhatsAppie
+    const text = 'Zapraszam Cię do studia ' + CFG.STUDIO_NAME + '. Z mojego polecenia masz −10% na pierwszy rytuał. Załóż kartę rytuałów tutaj: ' + url
+      + '\nFilm, jak dodać kartę do ekranu:\niPhone: ' + howto + 'iphone\nAndroid: ' + howto + 'android';
     if (navigator.share) {
-      try { await navigator.share({ title: CFG.STUDIO_NAME, text, url }); } catch (e) { /* zamknięte okno udostępniania */ }
+      try { await navigator.share({ title: CFG.STUDIO_NAME, text }); } catch (e) { /* zamknięte okno udostępniania */ }
       return;
     }
-    try { await navigator.clipboard.writeText(text + ' ' + url); toast('Skopiowałam zaproszenie. Wklej je koleżance w wiadomości.'); }
-    catch (e) { location.href = 'sms:?&body=' + encodeURIComponent(text + ' ' + url); }
+    try { await navigator.clipboard.writeText(text); toast('Skopiowałam zaproszenie. Wklej je koleżance w wiadomości.'); }
+    catch (e) { location.href = 'sms:?&body=' + encodeURIComponent(text); }
   }
 
   // Portfel Google: funkcja zapisuje kartę w Google i zwraca link, który otwiera Portfel

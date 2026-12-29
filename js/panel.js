@@ -2235,10 +2235,12 @@
     }
   }
 
+  // Krótkie linki do filmów z instrukcją (strony iphone/ i android/ w tej aplikacji).
+  const HOWTO = () => appUrl().replace(/^https?:\/\//, '');
   function smsText(c) {
-    const p = UI.progressText(c.stamps);
-    return 'Dzień dobry, ' + c.name.split(' ')[0] + '! Na Twojej karcie rytuałów w studiu ' + CFG.STUDIO_NAME + ' masz ' + c.stamps + '/10 pieczątek. ' +
-      p.head.replace(/[.!]$/, '') + '. Otwórz link i dodaj kartę do ekranu telefonu, potem otwieraj ją z ikony: ' + linkFor(c) + ' Do zobaczenia!';
+    const stamps = c.stamps > 0 ? ' (' + c.stamps + '/10 pieczątek)' : '';
+    return 'Dzień dobry, ' + c.name.split(' ')[0] + '! Twoja karta rytuałów' + stamps + ': ' + linkFor(c) +
+      '\nOtwórz ją i dodaj do ekranu telefonu. Film, jak to zrobić:\niPhone: ' + HOWTO() + 'iphone\nAndroid: ' + HOWTO() + 'android\nJustyna';
   }
   function smsHref(c) {
     const num = (c.phone || '').replace(/[^\d+]/g, '');
