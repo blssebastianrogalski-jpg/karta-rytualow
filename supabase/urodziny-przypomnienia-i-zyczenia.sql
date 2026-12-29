@@ -184,7 +184,7 @@ alter table public.birthday_wish_log enable row level security;
 -- SMS z polskimi znakami (2 części SMS), bez emoji.
 create or replace function public.birthday_wish_text(p_name text, p_gift boolean, out title text, out body text, out sms text)
 language plpgsql immutable as $$
-declare imie text := public.call_name(p_name);
+declare imie text := public.first_name(p_name); -- samo imię, bez zdrobnień i bez Pan/Pani (prośba z 29.12.2026)
 begin
   title := imie || ', wszystkiego najlepszego! 🎂';
   body  := 'Życzę Ci spokoju, czułości dla siebie i chwil tylko dla Ciebie. Dużo Dobrostanu, Justyna';
